@@ -2734,6 +2734,12 @@ async function handleImportContact(uid, bookName) {
     rerender();
 }
 
+/** 这张人设图还有没有哪个联系人在用（当前这份、别的模型下的、别的卡存的那份都算）。 */
+function refImageInUse(url) {
+    const hit = (a) => !!a && (a.referenceImage === url || Object.values(a.refs || {}).some(r => r?.image === url));
+    return (State.load().contacts || []).some(c => hit(c.anchor) || Object.values(c.cards || {}).some(v => hit(v?.anchor)));
+}
+
 async function handleGenRef(name, btn) {
     const c = State.findContact(name);
     if (!c) return;
@@ -2753,9 +2759,13 @@ async function handleGenRef(name, btn) {
         });
         if (!c.anchor) c.anchor = {};
         // v0.14.95 人设图按模型各存一套：记到当前模型名下
-        State.setRefImage(c.anchor, State.load().imageGen.currentModel, imageUrl, seed);
+        const model = State.load().imageGen.currentModel;
+        const replaced = c.anchor.refs?.[model]?.image || c.anchor.referenceImage || '';
+        State.setRefImage(c.anchor, model, imageUrl, seed);
         State.save();
         rerender();
+        // 被顶掉的那张从电脑上删掉（别处还在用同一张的不删）
+        if (replaced && replaced !== imageUrl && !refImageInUse(replaced)) window.smartImageGen.deleteRefImage?.(replaced);
         toastr.success(`${name} 的形象抽好了，满意就点「就用这张」`);
     } catch (err) {
         console.error(err);

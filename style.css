@@ -2139,7 +2139,6 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .moments-like-btn.liked { background: rgba(87, 107, 149, 0.12); }
 .phone-img-reroll-btn { display: flex; align-items: center; justify-content: center; color: #fff; }
 .phone-forward-close, .phone-sel-cancel, .pf-img-remove { display: inline-flex; align-items: center; justify-content: center; }
-.bubble-edit-pencil { display: inline-flex; align-items: center; justify-content: center; color: #94a3b8; }
 #phone-send-btn .sp-ico, #tb-reply-btn .sp-ico, #xhs-comment-btn .sp-ico, #df-reply-btn .sp-ico { margin-left: -2px; margin-top: 1px; }
 
 /* 论坛、匿名论坛的帖子列表：一帖一张卡片 */
