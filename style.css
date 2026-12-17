@@ -2083,3 +2083,153 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
     .df-pic-badge, .tb-mine-badge { font-size: 12px; line-height: 18px; }
 }
 .phone-forward-card .pf-cmd-empty, .phone-forward-card .pf-cmd-empty small { color: #475569; }
+
+/* ═══ 定制图标和界面打磨（0.16.0）═══
+ * 图标是 lib/icons.js 里自己画的线条图标（SVG，颜色跟着文字走），不再用 emoji。 */
+.sp-ico { display: inline-block; vertical-align: -0.22em; flex-shrink: 0; pointer-events: none; }
+
+/* 状态栏右上角：信号、电量 */
+.smart-phone-icons { display: inline-flex; align-items: center; gap: 5px; color: #475569; margin-right: 34px; }
+
+/* 底部标签栏：图标 + 字，选中的有底色 */
+.smart-phone-tabbar {
+    background: rgba(255, 255, 255, 0.94);
+    border-top: 1px solid rgba(15, 23, 42, 0.07);
+    padding: 5px 6px max(6px, env(safe-area-inset-bottom));
+    gap: 2px;
+}
+.smart-phone-tab {
+    padding: 7px 0 6px;
+    gap: 3px;
+    color: #7b8798;
+    border-radius: 12px;
+    transition: color 0.15s, background 0.15s;
+}
+.smart-phone-tab small { font-size: 11px; letter-spacing: 0.02em; line-height: 1.2; }
+.smart-phone-tab.active { color: #2563eb; background: rgba(37, 99, 235, 0.09); }
+.smart-phone-tab.active .sp-ico { stroke-width: 2.1; }
+.smart-phone-tab.active small { font-weight: 600; }
+.smart-phone-tab[data-app="xhs"].active { color: #ff2442; background: rgba(255, 36, 66, 0.08); }
+.smart-phone-tab[data-app="darkforum"].active { color: #7c3aed; background: rgba(124, 58, 237, 0.10); }
+.smart-phone-tab[data-app="moments"].active { color: #07a35a; background: rgba(7, 193, 96, 0.10); }
+.smart-phone-close { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; }
+
+/* 带图标的按钮：图标和字排在一行、居中 */
+.tb-nav-compose, .xhs-nav-compose, .moments-toolbar-btn, .df-refresh, .phone-btn, .phone-style-btn,
+.phone-msg-subtab, .phone-sel-action, .phone-create-group-icon-btn, .phone-new-npc-reroll {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+}
+.df-more { display: flex; align-items: center; justify-content: center; gap: 6px; width: fit-content; }
+.tb-nav-title, .phone-settings-header h3, .phone-voice, .phone-hongbao { display: flex; align-items: center; gap: 7px; }
+.tb-stat, .xhs-card-likes, .phone-contact-badge, .moments-location, .moments-likes-row, .phone-wb-meta, .phone-cw-source, .phone-orphan-text {
+    display: inline-flex; align-items: center; gap: 4px;
+}
+.xhs-detail-actions span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* 只有图标的按钮：留够可点的范围 */
+.tb-nav-icon, .xhs-nav-icon, .phone-back, .phone-thread-icon-btn, .phone-reroll-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 36px; min-height: 36px; border-radius: 10px; padding: 0;
+}
+.tb-nav-icon:active { background: rgba(255, 255, 255, 0.18); }
+.xhs-nav-icon { color: #475569; }
+.xhs-nav-icon:active { background: rgba(15, 23, 42, 0.06); }
+.phone-thread-icon-btn, .phone-reroll-btn { color: #64748b; }
+.moments-like-btn, .moments-comment-btn { display: inline-flex; align-items: center; justify-content: center; color: #576b95; }
+.moments-like-btn.liked { background: rgba(87, 107, 149, 0.12); }
+.phone-img-reroll-btn { display: flex; align-items: center; justify-content: center; color: #fff; }
+.phone-forward-close, .phone-sel-cancel, .pf-img-remove { display: inline-flex; align-items: center; justify-content: center; }
+.bubble-edit-pencil { display: inline-flex; align-items: center; justify-content: center; color: #94a3b8; }
+#phone-send-btn .sp-ico, #tb-reply-btn .sp-ico, #xhs-comment-btn .sp-ico, #df-reply-btn .sp-ico { margin-left: -2px; margin-top: 1px; }
+
+/* 论坛、匿名论坛的帖子列表：一帖一张卡片 */
+.tb-feed { padding: 8px 8px 12px; }
+.tb-card { border-radius: 12px; margin-bottom: 8px; border-bottom: none; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.07); }
+.df-wrap .tb-card { box-shadow: none; border: 1px solid #2b2f39; }
+.tb-nav { padding: 6px 8px 6px 12px; min-height: 48px; }
+.xhs-nav { min-height: 48px; }
+
+/* 朋友圈顶上三个按钮：圆角胶囊 */
+.moments-toolbar-btn { border-radius: 18px; border-color: #e2e8f0; color: #334155; min-height: 36px; }
+
+/* 图片占位 */
+.phone-image-slot { border-radius: 12px; }
+
+/* ── 按板块换外观：外框上有 data-app（index.js 的 rerender 写的）── */
+/* 帖子类的页面铺满整块屏幕，不再缩在一圈留白里 */
+.smart-phone-frame[data-app="forum"] .smart-phone-screen,
+.smart-phone-frame[data-app="xhs"] .smart-phone-screen,
+.smart-phone-frame[data-app="moments"] .smart-phone-screen,
+.smart-phone-frame[data-app="darkforum"] .smart-phone-screen { padding: 0; }
+.smart-phone-statusbar { transition: background 0.2s, color 0.2s; }
+.smart-phone-close { transition: background 0.2s, color 0.2s; }
+
+/* 状态栏跟这一页顶栏同色，看着是一整块 */
+.smart-phone-frame[data-app="forum"]:has(.tb-nav) .smart-phone-statusbar { background: #0b72df; color: #fff; }
+.smart-phone-frame[data-app="forum"]:has(.tb-nav) .smart-phone-icons { color: #fff; }
+.smart-phone-frame[data-app="forum"]:has(.tb-nav) .smart-phone-close { background: rgba(255, 255, 255, 0.22); color: #fff; }
+.smart-phone-frame[data-app="xhs"] .smart-phone-statusbar { background: #fff; }
+.smart-phone-frame[data-app="moments"]:has(.moments-cover) .smart-phone-statusbar { background: #2c3e50; color: #fff; }
+.smart-phone-frame[data-app="moments"]:has(.moments-cover) .smart-phone-icons { color: #fff; }
+.smart-phone-frame[data-app="moments"]:has(.moments-cover) .smart-phone-close { background: rgba(255, 255, 255, 0.2); color: #fff; }
+
+/* 匿名论坛：整台手机变深色（状态栏、底部标签栏一起） */
+.smart-phone-frame[data-app="darkforum"] { background: #16181d; }
+.smart-phone-frame[data-app="darkforum"] .smart-phone-statusbar { background: #23262e; color: #cbd5e1; }
+.smart-phone-frame[data-app="darkforum"] .smart-phone-icons { color: #cbd5e1; }
+.smart-phone-frame[data-app="darkforum"] .smart-phone-close { background: rgba(255, 255, 255, 0.1); color: #cbd5e1; }
+.smart-phone-frame[data-app="darkforum"] .smart-phone-tabbar { background: #1a1c22; border-top-color: #2b2f39; }
+.smart-phone-frame[data-app="darkforum"] .smart-phone-tab { color: #7d8594; }
+.smart-phone-frame[data-app="darkforum"] .smart-phone-tab[data-app="darkforum"].active { color: #c4a5ff; background: rgba(124, 58, 237, 0.22); }
+.df-wrap .tb-nav { border-bottom: 1px solid #2b2f39; }
+.df-wrap .tb-nav-title { color: #eef0f4; letter-spacing: 0.04em; }
+.df-wrap .tb-nav-title .sp-ico { color: #b794f6; }
+.df-toolbar { padding: 10px 10px; border-bottom: 1px solid #23262e; }
+.df-toolbar .df-want { border-radius: 18px; min-height: 36px; padding-left: 12px; }
+.df-wrap .tb-card { padding: 13px 14px; }
+.df-wrap .tb-card-title { font-size: 15px; line-height: 1.45; }
+.df-wrap .tb-card-footer { margin-top: 8px; }
+.df-pic-badge { background: rgba(124, 58, 237, 0.25); color: #c4a5ff; border: 1px solid rgba(124, 58, 237, 0.5); line-height: 16px; }
+.df-wrap .phone-thread-input textarea { background: #2a2e37; color: #eef0f4; border-color: #3a3f4b; }
+.df-wrap #df-reply-btn { background: #7c3aed; color: #fff; }
+.df-compose .tb-submit-btn { margin: 14px 12px 14px; width: auto; border-radius: 22px; min-height: 44px; }
+.df-compose .tb-compose-input { border-radius: 10px !important; border: 1px solid #3a3f4b !important; margin: 8px 12px 0; width: auto; }
+
+/* 论坛、小红书发帖页的发布按钮：圆角、留边 */
+.tb-compose:not(.df-compose) .tb-submit-btn { margin: 12px; width: auto; border-radius: 22px; min-height: 44px; }
+
+/* 消息页顶上那条：去掉灰底的横条，只留按钮 */
+.phone-list-topbar { background: transparent; border-bottom: none; padding: 2px 2px 8px; }
+.phone-create-group-icon-btn { border-radius: 16px; box-shadow: 0 1px 3px rgba(7, 193, 96, 0.35); }
+
+/* 消息 / 联系人 两个子标签 */
+.phone-msg-subtabs { background: rgba(255, 255, 255, 0.65); border-radius: 12px; padding: 4px; box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.04); }
+.phone-msg-subtab { border-radius: 9px; padding: 8px 0; font-size: 13px; }
+
+/* 设置页每一节的折叠箭头 */
+.phone-section-toggle { display: inline-flex; align-items: center; justify-content: center; color: #64748b; }
+
+/* 空页面的提示：字轻一点，上下留白匀一点 */
+.phone-empty { font-size: 15px; color: #64748b; padding: 56px 24px; }
+.phone-empty small { color: #7b8798; line-height: 1.6; }
+.df-wrap .phone-empty { color: #c3c8d2; }
+.df-wrap .phone-empty small { color: #7d8594; }
+
+/* 图片画出来以后：占位框的留白和底色去掉，图贴着格子边（原来图外面围着一圈白边） */
+.phone-image-slot:has(.phone-pic) { padding: 0; background: transparent; }
+.phone-img-grid-1 .phone-img-cell { background: transparent; border-radius: 10px; }
+.phone-img-grid-1 .phone-img-cell .phone-pic { border-radius: 10px; }
+.df-wrap .phone-img-cell { background: #14161a; }
+.df-wrap .phone-img-grid-1 .phone-img-cell { background: transparent; }
+.df-wrap .phone-image-slot { color: #a3a9b6; background: rgba(255, 255, 255, 0.05); }
+.df-wrap .phone-image-slot:has(.phone-pic) { background: transparent; }
+
+/* 发朋友圈：输入框不超出屏幕 */
+.moments-compose-textarea { box-sizing: border-box; width: calc(100% - 24px); min-width: 0; }
+
+/* 聊天页面（单聊、群聊）也铺满：顶栏白底，消息区到边 */
+.smart-phone-frame[data-app="messages"]:has(#phone-thread-body) .smart-phone-screen { padding: 0; display: flex; flex-direction: column; }
+.smart-phone-frame[data-app="messages"]:has(#phone-thread-body) .smart-phone-statusbar { background: #fff; }
+.smart-phone-frame[data-app="messages"]:has(#phone-thread-body) .phone-thread-header { background: #fff; padding: 6px 6px 8px; flex-shrink: 0; }
+.smart-phone-frame[data-app="messages"]:has(#phone-thread-body) .phone-thread-body { height: auto; flex: 1; min-height: 0; }
+.smart-phone-frame[data-app="messages"]:has(#phone-thread-body) .phone-thread-input { position: static; flex-shrink: 0; padding: 8px 10px; }

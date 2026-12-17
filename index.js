@@ -34,6 +34,7 @@ import { renderSettings, bindSettingsHandlers, entryToContact, partitionContacts
 import { getActiveBookNames } from './lib/worldbook.js';
 import { escapeHtml } from './lib/util.js';
 
+import { icon } from './lib/icons.js';
 const EXT = 'smart-phone';
 
 const IS_TOUCH_DEVICE = ('ontouchstart' in window) || /Android|iPhone|iPod/i.test(navigator.userAgent);
@@ -106,7 +107,7 @@ function injectFloatingButton() {
     const btn = document.createElement('div');
     btn.id = 'smart-phone-float-btn';
     btn.title = 'Smart Phone (拖动可移动)';
-    btn.textContent = '📱';
+    btn.innerHTML = icon('phone', 26);
     btn.setAttribute('style', [
         'position: fixed !important',
         'right: 16px !important',
@@ -216,27 +217,27 @@ function injectPhoneShell() {
             <div class="smart-phone-frame">
                 <div class="smart-phone-statusbar">
                     <span class="smart-phone-time"></span>
-                    <span class="smart-phone-icons">●●● 📶 🔋</span>
+                    <span class="smart-phone-icons">${icon('signal', 15)}${icon('battery', 19)}</span>
                 </div>
                 <div class="smart-phone-screen" id="smart-phone-screen"></div>
                 <div id="phone-selection-toolbar" class="phone-sel-toolbar" style="display:none">
-                    <button id="phone-sel-cancel" class="phone-sel-cancel" title="退出多选">✕</button>
+                    <button id="phone-sel-cancel" class="phone-sel-cancel" title="退出多选">${icon('close', 16)}</button>
                     <span id="phone-sel-count" class="phone-sel-count">0 张已选</span>
                     <div class="phone-sel-actions">
-                        <button class="phone-sel-action" data-target="moments" disabled>📤 朋友圈</button>
-                        <button class="phone-sel-action" data-target="forum" disabled>📤 论坛</button>
-                        <button class="phone-sel-action" data-target="xhs" disabled>📤 小红书</button>
+                        <button class="phone-sel-action" data-target="moments" disabled>${icon('share', 15)} 朋友圈</button>
+                        <button class="phone-sel-action" data-target="forum" disabled>${icon('share', 15)} 论坛</button>
+                        <button class="phone-sel-action" data-target="xhs" disabled>${icon('share', 15)} 小红书</button>
                     </div>
                 </div>
                 <div class="smart-phone-tabbar">
-                    <button class="smart-phone-tab" data-app="messages">💬<small>消息</small></button>
-                    <button class="smart-phone-tab" data-app="moments">👥<small>朋友圈</small></button>
-                    <button class="smart-phone-tab" data-app="forum">📋<small>论坛</small></button>
-                    <button class="smart-phone-tab" data-app="xhs">📕<small>小红书</small></button>
-                    <button class="smart-phone-tab" data-app="darkforum">🌙<small>匿名论坛</small></button>
-                    <button class="smart-phone-tab" data-app="settings">⚙️<small>设置</small></button>
+                    <button class="smart-phone-tab" data-app="messages">${icon('chat', 23)}<small>消息</small></button>
+                    <button class="smart-phone-tab" data-app="moments">${icon('moments', 23)}<small>朋友圈</small></button>
+                    <button class="smart-phone-tab" data-app="forum">${icon('forum', 23)}<small>论坛</small></button>
+                    <button class="smart-phone-tab" data-app="xhs">${icon('notebook', 23)}<small>小红书</small></button>
+                    <button class="smart-phone-tab" data-app="darkforum">${icon('mask', 23)}<small>匿名论坛</small></button>
+                    <button class="smart-phone-tab" data-app="settings">${icon('sliders', 23)}<small>设置</small></button>
                 </div>
-                <button class="smart-phone-close" title="收起">×</button>
+                <button class="smart-phone-close" title="收起">${icon('close', 14)}</button>
             </div>
         </div>
     `);
@@ -376,6 +377,8 @@ async function rerender() {
     phoneRoot.querySelectorAll('.smart-phone-tab').forEach((t) => {
         t.classList.toggle('active', t.dataset.app === currentApp);
     });
+    // 外框记下现在是哪个板块：样式按板块换（帖子类的页面铺满、匿名论坛整台手机变深色）
+    phoneRoot.querySelector('.smart-phone-frame')?.setAttribute('data-app', currentApp);
 
     let html = '';
     switch (currentApp) {
@@ -512,7 +515,7 @@ async function rerender() {
                         const arrow = stToggle.querySelector('.phone-stranger-toggle-arrow');
                         const isCollapsed = body.style.display === 'none';
                         body.style.display = isCollapsed ? 'block' : 'none';
-                        if (arrow) arrow.textContent = isCollapsed ? '▼' : '▶';
+                        if (arrow) arrow.innerHTML = icon(isCollapsed ? 'chevDown' : 'chevRight', 16);
                         sessionStorage.setItem('phone-stranger-section-collapsed', isCollapsed ? 'false' : 'true');
                     });
                 }
@@ -1184,11 +1187,11 @@ async function fillPlaceholderPicsViaPass2(parsed, chatId, userText) {
     if (!placeholderRefs.length) return;
 
     const parallelMode = _passTwoState.parallelAvailable && _passTwoState.pendingPromises.size > 0;
-    console.log(`[smart-phone v0.14.50 Pass 2] ${placeholderRefs.length} 个占位符待填，模式=${parallelMode ? '⚡⚡ 并行(stream-fired)' : '串行(post-message)'}`);
+    console.log(`[smart-phone v0.14.50 Pass 2] ${placeholderRefs.length} 个占位符待填，模式=${parallelMode ? '并行(stream-fired)' : '串行(post-message)'}`);
     toastr.info(
         parallelMode
-            ? `⚡⚡ 并行 Pass 2: 流式期间已 fire ${_passTwoState.pendingPromises.size} 个 prompt 生成`
-            : `⚡ 串行 Pass 2: ${placeholderRefs.length} 张 prompt 后台生成中…`,
+            ? `并行 Pass 2: 流式期间已 fire ${_passTwoState.pendingPromises.size} 个 prompt 生成`
+            : `串行 Pass 2: ${placeholderRefs.length} 张 prompt 后台生成中…`,
         '双 Pass 模式',
         { timeOut: 2500 },
     );
@@ -1268,7 +1271,7 @@ async function fillPlaceholderPicsViaPass2(parsed, chatId, userText) {
     if (failed > 0) {
         toastr.warning(`Pass 2 完成：${success} 成功 / ${failed} 失败`, null, { timeOut: 3000 });
     } else {
-        toastr.success(`⚡ Pass 2 完成：${success} 张 prompt（${parallelMode ? '并行' : '串行'}）`, null, { timeOut: 2000 });
+        toastr.success(`Pass 2 完成：${success} 张 prompt（${parallelMode ? '并行' : '串行'}）`, null, { timeOut: 2000 });
     }
 }
 
@@ -1570,7 +1573,7 @@ async function onMessageReceived() {
         // 汇总 toast
         if (savedNpcNames.length > 0) {
             toastr.success(
-                `🆕 AI 引入了 ${savedNpcNames.length} 个新 NPC：${savedNpcNames.join('、')}\n（已缓存外貌锚 + 完整人设）`,
+                `AI 引入了 ${savedNpcNames.length} 个新 NPC：${savedNpcNames.join('、')}\n（已缓存外貌锚 + 完整人设）`,
                 '新 NPC 出现',
                 { timeOut: 6000 },
             );
@@ -1659,7 +1662,7 @@ async function onMessageReceived() {
         const noPicNpcs = savedNpcNames.filter(n => !npcsWithPic.has(n));
         if (noPicNpcs.length > 0) {
             toastr.warning(
-                `新 NPC「${noPicNpcs.join('、')}」已加人设但 AI 没出对应 pic。可点该联系人的 ✨ 按钮手动生成视觉档案图，或点 ↩ 重新生成让 AI 补图。`,
+                `新 NPC「${noPicNpcs.join('、')}」已加人设但 AI 没出对应 pic。可点该联系人的「AI」按钮手动生成视觉档案图，或点「重新生成」让 AI 补图。`,
                 'NPC 缺图',
                 { timeOut: 8000 },
             );
@@ -2047,10 +2050,10 @@ async function handleSettingsRefresh() {
         const result = await State.resyncContacts(WB.resyncContactsFromActiveBooks);
         const { backfilled, updated, unchanged, missing } = result;
         const parts = [];
-        if (updated > 0) parts.push(`✅ ${updated} 条更新（条目内容变更）`);
-        if (backfilled > 0) parts.push(`📌 ${backfilled} 条首次记录 hash（老数据，未动外貌）`);
+        if (updated > 0) parts.push(`${updated} 条更新（条目内容变更）`);
+        if (backfilled > 0) parts.push(`${backfilled} 条首次记录 hash（老数据，未动外貌）`);
         if (unchanged > 0) parts.push(`${unchanged} 未变`);
-        if (missing > 0) parts.push(`⚠ ${missing} 条目在激活世界书中找不到`);
+        if (missing > 0) parts.push(`${missing} 条目在激活世界书中找不到`);
         const msg = parts.length ? parts.join('，') : '无可同步的联系人';
         if (updated > 0) toastr.success(msg);
         else if (missing > 0) toastr.warning(msg);
@@ -2584,7 +2587,7 @@ async function handleImportContact(uid, bookName) {
         });
         const msgSuffix = existingAnchor.locked
             ? '锁定不变'
-            : (contentChanged ? '已同步 + 作废 sdPrompt/人设图，需重生 ✨' : '已同步');
+            : (contentChanged ? '已同步，旧的外貌 tag 和人设图作废，要重新生成' : '已同步');
         toastr.success(`已更新：${fresh.name}（${msgSuffix}）`);
     } else {
         State.upsertContact(fresh);
@@ -2601,7 +2604,7 @@ async function handleGenRef(name, btn) {
     }
     // Show loading state
     const origText = btn?.textContent || '生成参考图';
-    if (btn) { btn.textContent = '⏳ 生成中…'; btn.disabled = true; }
+    if (btn) { btn.textContent = '生成中…'; btn.disabled = true; }
 
     try {
         const { imageUrl, seed } = await window.smartImageGen.generateReferenceImage({
@@ -2615,7 +2618,7 @@ async function handleGenRef(name, btn) {
         State.setRefImage(c.anchor, State.load().imageGen.currentModel, imageUrl, seed);
         State.save();
         rerender();
-        toastr.success(`${name} 参考图已生成 — 满意请点「✅ 保持」锁定外貌`);
+        toastr.success(`${name} 参考图已生成 — 满意请点「保持」锁定外貌`);
     } catch (err) {
         console.error(err);
         toastr.error(`生成失败: ${err.message || err}`);
@@ -2637,8 +2640,8 @@ async function handleGenerateAppearance(name, btn) {
     const c = State.findContact(name);
     if (!c?.rawContent) return toastr.warning('联系人没有世界书内容，无法生成外貌 tags');
 
-    const origText = btn?.textContent || '✨';
-    if (btn) { btn.textContent = '⏳'; btn.disabled = true; }
+    const origText = btn?.innerHTML || '';
+    if (btn) { btn.textContent = '…'; btn.disabled = true; }
 
     try {
         // === Phase 2: 优先尝试【视觉档案】表（确定性 + 零 API 消耗）===
@@ -2653,7 +2656,7 @@ async function handleGenerateAppearance(name, btn) {
             if (inp) inp.value = appearance;
             console.log(`[smart-phone] handleGenerateAppearance: 视觉档案表命中（${Object.keys(profile).length} 字段），跳过 DeepSeek`);
             toastr.success(`已从【视觉档案】表提取（${Object.keys(profile).length} 字段，未消耗 API）`);
-            if (btn) { btn.textContent = origText; btn.disabled = false; }
+            if (btn) { btn.innerHTML = origText; btn.disabled = false; }
             return;
         }
 
@@ -2661,7 +2664,7 @@ async function handleGenerateAppearance(name, btn) {
         const s = State.load();
         const cfg = s.api || {};
         if (!cfg.url || !cfg.key) {
-            if (btn) { btn.textContent = origText; btn.disabled = false; }
+            if (btn) { btn.innerHTML = origText; btn.disabled = false; }
             return toastr.warning('请先在「设置 → 手机 API」填写 URL 和 Key');
         }
 
@@ -2799,7 +2802,7 @@ ${c.rawContent}
         console.error('[smart-phone] generateAppearance:', err);
         toastr.error(`生成失败: ${err.message || err}`);
     } finally {
-        if (btn) { btn.textContent = origText; btn.disabled = false; }
+        if (btn) { btn.innerHTML = origText; btn.disabled = false; }
     }
 }
 
@@ -2862,14 +2865,14 @@ async function handleResetPicUrls() {
         await window.smartImageGen.cleanupGenerated();
         return;
     }
-    if (!confirm('确认清掉所有图片 URL 缓存？\n\n- chat 历史的图会变成 shimmer / 待重生\n- feed 帖（朋友圈/小红书/论坛）自动写回的图会还原成 pic prompt 占位\n- ✨ 人设图保留不动\n\n清空后用户用到该联系人 / feed 时会自动重生。')) return;
+    if (!confirm('确认清掉所有图片 URL 缓存？\n\n- chat 历史的图会变成 shimmer / 待重生\n- feed 帖（朋友圈/小红书/论坛）自动写回的图会还原成 pic prompt 占位\n- 人设图保留不动\n\n清空后用户用到该联系人 / feed 时会自动重生。')) return;
     const r = resetPicCaches();
     toastr.success(`清掉 ${r.pics} 条 picUrls + ${r.posts} 条 feed posts`);
 }
 
 // v0.14.86 核弹版（也清 anchor.referenceImage，配合 ComfyUI output 全删用）
 function handleResetAllImages() {
-    if (!confirm('⚠️ 核弹清空 — 确认？\n\n会清掉：\n1. 所有 chat 的图片缓存\n2. 所有 feed 帖自动写回的图\n3. ⚠️ **所有联系人的 ✨ 人设图**（头像变首字母）\n\n清完后需要手动给每个联系人重新点 ✨ 生成参考图。\n\n通常 ComfyUI output 全删后才用这个。')) return;
+    if (!confirm('全部清空，确认？\n\n会清掉：\n1. 所有 chat 的图片缓存\n2. 所有 feed 帖自动写回的图\n3. 所有联系人的人设图（头像变成首字母）\n\n清完后要手动给每个联系人重新生成参考图。\n\n通常 ComfyUI output 全删后才用这个。')) return;
     const s = State.load();
     let picUrlsCleared = 0, postsImagesCleared = 0, anchorsCleared = 0;
     for (const cs of Object.values(s.chats || {})) {
@@ -2924,7 +2927,7 @@ function openContactsModal(title, bodyHtml, footerHtml) {
         <div class="phone-forward-card">
             <div class="phone-forward-header">
                 <span>${escapeHtml(title)}</span>
-                <button type="button" class="phone-forward-close" title="关闭">✕</button>
+                <button type="button" class="phone-forward-close" title="关闭">${icon('close', 18)}</button>
             </div>
             <div class="phone-forward-body">${bodyHtml}</div>
             <div class="phone-forward-footer">${footerHtml}</div>
@@ -2957,8 +2960,8 @@ function openBatchAssignOrphansModal() {
     const body = `
         <p class="phone-settings-hint">勾选并选目的地世界书，可逐条不同选择，也可批量统一分配。</p>
         <div class="phone-modal-bulk-bar">
-            <button type="button" id="phone-orphan-select-all" class="phone-btn">☑️ 全选</button>
-            <button type="button" id="phone-orphan-select-none" class="phone-btn">☐ 全不选</button>
+            <button type="button" id="phone-orphan-select-all" class="phone-btn">全选</button>
+            <button type="button" id="phone-orphan-select-none" class="phone-btn">全不选</button>
             <span class="phone-modal-bulk-count" id="phone-orphan-checked-count">已勾选 0 / ${orphans.length}</span>
         </div>
         <div class="phone-orphan-list">${rows}</div>
@@ -3084,7 +3087,7 @@ function openCleanupOrphanChatStatesModal() {
         <button type="button" class="phone-forward-cancel">取消</button>
         <button type="button" class="phone-forward-submit phone-btn-danger" id="phone-cleanup-confirm">删除已选</button>
     `;
-    const modal = openContactsModal('🧹 chat state 清理', body, footer);
+    const modal = openContactsModal('清理聊天存档', body, footer);
     if (!modal) return;
 
     modal.querySelector('#phone-cleanup-select-all')?.addEventListener('click', () => {
@@ -3125,15 +3128,15 @@ function openImportFromOtherWorldModal() {
         <label class="phone-cw-row">
             <input type="checkbox" class="phone-cw-check" data-name="${escapeHtml(c.name)}">
             <span class="phone-cw-name">${escapeHtml(c.name)}</span>
-            <span class="phone-cw-source">📖 ${escapeHtml(sb.join(' / '))}</span>
+            <span class="phone-cw-source">${icon('book', 13)} ${escapeHtml(sb.join(' / '))}</span>
         </label>`;
     }).join('');
 
     const body = `
         <p class="phone-settings-hint">勾选要引入到当前世界（${escapeHtml(activeBooks.join(' / '))}）的联系人。anchor 数据共享，不会重新生成。</p>
         <div class="phone-modal-bulk-bar">
-            <button type="button" id="phone-cw-select-all" class="phone-btn">☑️ 全选</button>
-            <button type="button" id="phone-cw-select-none" class="phone-btn">☐ 全不选</button>
+            <button type="button" id="phone-cw-select-all" class="phone-btn">全选</button>
+            <button type="button" id="phone-cw-select-none" class="phone-btn">全不选</button>
             <span class="phone-modal-bulk-count" id="phone-cw-checked-count">已勾选 0 / ${candidates.length}</span>
         </div>
         <div class="phone-cw-list">${rows}</div>
@@ -3294,8 +3297,8 @@ async function handleApiTest() {
     toastr.info('测试连接中…');
     try {
         const ok = await testPhoneApi();
-        if (ok) toastr.success('✅ API 连接成功');
-        else toastr.error('❌ API 测试失败（看控制台）');
+        if (ok) toastr.success('API 连接成功');
+        else toastr.error('API 测试失败（看控制台）');
     } catch (err) {
         toastr.error(`测试失败: ${err.message || err}`);
     }
@@ -3330,14 +3333,14 @@ async function handleComfyuiTest() {
     // Pre-flight diagnostics — surface common failure modes before the actual fetch
     if (IS_TOUCH_DEVICE && isLoopback) {
         toastr.error(
-            `❌ 手机端不能用 ${cleanUrl} —— 127.0.0.1/localhost 在手机上指向手机自己，不是运行 ComfyUI 的电脑。请在「📱 ComfyUI 地址（手机）」填电脑的局域网 IP，例如 http://192.168.1.x:8188`,
+            `手机端不能用 ${cleanUrl} —— 127.0.0.1/localhost 在手机上指向手机自己，不是运行 ComfyUI 的电脑。请在「ComfyUI 地址（手机）」填电脑的局域网 IP，例如 http://192.168.1.x:8188`,
             '', { timeOut: 10_000, extendedTimeOut: 5_000 },
         );
         return;
     }
     if (pageIsHttps && urlIsHttp) {
         toastr.error(
-            `❌ 当前页面 HTTPS，但 ComfyUI 是 HTTP（${cleanUrl}）—— 浏览器会拦截 mixed content。要么把酒馆改成 HTTP 访问，要么给 ComfyUI 套 HTTPS 反代。`,
+            `当前页面 HTTPS，但 ComfyUI 是 HTTP（${cleanUrl}）—— 浏览器会拦截 mixed content。要么把酒馆改成 HTTP 访问，要么给 ComfyUI 套 HTTPS 反代。`,
             '', { timeOut: 10_000, extendedTimeOut: 5_000 },
         );
         return;
@@ -3347,12 +3350,12 @@ async function handleComfyuiTest() {
     try {
         const resp = await fetch(`${cleanUrl}/system_stats`);
         if (!resp.ok) {
-            toastr.error(`❌ ComfyUI 响应 ${resp.status}（${cleanUrl}）`);
+            toastr.error(`ComfyUI 响应 ${resp.status}（${cleanUrl}）`);
             return;
         }
         const data = await resp.json();
         const ver = data?.system?.comfyui_version || data?.system?.python_version || 'unknown';
-        toastr.success(`✅ ComfyUI 已连接 (${ver})`);
+        toastr.success(`ComfyUI 已连接 (${ver})`);
     } catch (err) {
         // Network failure — most common causes: ComfyUI 没开 / 没加 CORS / 没加 --listen / IP 过期 / 防火墙
         const hints = [
@@ -3363,7 +3366,7 @@ async function handleComfyuiTest() {
             IS_TOUCH_DEVICE ? `5) 手机和电脑是否在同一 Wi-Fi/局域网/热点？` : null,
         ].filter(Boolean).join('  ');
         toastr.error(
-            `❌ 无法连接 ${cleanUrl}：${err.message || err}\n排查：${hints}`,
+            `无法连接 ${cleanUrl}：${err.message || err}\n排查：${hints}`,
             '', { timeOut: 15_000, extendedTimeOut: 8_000 },
         );
     }
@@ -3689,7 +3692,7 @@ function openForwardModal(target, initialImageUrls) {
         return modalImages.map((url, i) => `
             <div class="pf-img-cell">
                 <img src="${escapeHtml(url)}">
-                <button type="button" class="pf-img-remove" data-idx="${i}" title="移除">✕</button>
+                <button type="button" class="pf-img-remove" data-idx="${i}" title="移除">${icon('close', 12)}</button>
             </div>
         `).join('');
     }
@@ -3698,7 +3701,7 @@ function openForwardModal(target, initialImageUrls) {
         <div class="phone-forward-card">
             <div class="phone-forward-header">
                 <span>${titles[target] || '转发'}</span>
-                <button type="button" class="phone-forward-close" title="关闭">✕</button>
+                <button type="button" class="phone-forward-close" title="关闭">${icon('close', 18)}</button>
             </div>
             <div class="phone-forward-body">
                 <div id="pf-images" class="pf-images">${imagesHTML()}</div>
@@ -3830,7 +3833,7 @@ function openCommandPostModal(targetName) {
         <div class="phone-forward-card">
             <div class="phone-forward-header">
                 <span>命令 ${escapeHtml(targetName)} 发帖</span>
-                <button type="button" class="phone-forward-close" title="关闭">✕</button>
+                <button type="button" class="phone-forward-close" title="关闭">${icon('close', 18)}</button>
             </div>
             <div class="phone-forward-body">
                 <div class="pf-cmd-platform-row">
@@ -3926,7 +3929,7 @@ function showPicWorking(slot, picTag) {
     const t0 = picStartedAt.get(picTag);
     slot.classList.remove('phone-pic-failed');
     slot.classList.add('phone-pic-working');
-    const paint = () => { slot.textContent = `📷 正在画… ${Math.max(0, Math.round((Date.now() - t0) / 1000))} 秒`; };
+    const paint = () => { slot.textContent = `正在画… ${Math.max(0, Math.round((Date.now() - t0) / 1000))} 秒`; };
     paint();
     const timer = setInterval(() => { if (!slot.isConnected) clearInterval(timer); else paint(); }, 1000);
     return () => { clearInterval(timer); slot.classList.remove('phone-pic-working'); };
@@ -3936,7 +3939,7 @@ function showPicWorking(slot, picTag) {
 function showPicFailed(slot, picTag, screen, reason) {
     picStartedAt.delete(picTag);
     slot.classList.add('phone-pic-failed');
-    slot.innerHTML = `📷 没画出来：${escapeHtml(String(reason || '原因不明').slice(0, 120))}<br><span class="phone-pic-retry">点这里再画一次</span>`;
+    slot.innerHTML = `没画出来：${escapeHtml(String(reason || '原因不明').slice(0, 120))}<br><span class="phone-pic-retry">点这里再画一次</span>`;
     slot.addEventListener('click', (e) => {
         e.stopPropagation();
         picUrlCache.delete(picTag);
@@ -4083,7 +4086,7 @@ function rerollPicSlot(picTag) {
         if (slot.dataset.pic === picTag) {
             slot.removeAttribute('data-loaded');
             slot.dataset.reroll = '1';
-            slot.innerHTML = '📷 生成中…';
+            slot.innerHTML = '生成中…';
         }
     });
     triggerPicSlots(screen);
@@ -4256,7 +4259,7 @@ function openGroupPhotoMemberPick(groupId, mode) {
             currentMessagesSubTab = 'contacts';
             currentThread = null;
             rerender();
-            toastr.info('请点 ✨ 给该联系人生成外貌锚点，再回群聊重试');
+            toastr.info('请点「AI」给该联系人生成外貌锚点，再回群聊重试');
         });
     });
 
@@ -4341,9 +4344,9 @@ function openStrangerEditModal(name) {
                 <div class="phone-form-row">
                     <label class="phone-form-label">类别</label>
                     <select id="phone-stranger-kind" class="phone-input">
-                        <option value="fictional_female"${sa.kind === 'fictional_female' ? ' selected' : ''}>🌸 女虚构</option>
-                        <option value="fictional_male"${sa.kind === 'fictional_male' ? ' selected' : ''}>⚠ 男虚构</option>
-                        <option value="real_origin_female"${sa.kind === 'real_origin_female' ? ' selected' : ''}>⭐ 现实有原型女</option>
+                        <option value="fictional_female"${sa.kind === 'fictional_female' ? ' selected' : ''}>女 · 虚构</option>
+                        <option value="fictional_male"${sa.kind === 'fictional_male' ? ' selected' : ''}>男 · 虚构</option>
+                        <option value="real_origin_female"${sa.kind === 'real_origin_female' ? ' selected' : ''}>女 · 现实有原型</option>
                     </select>
                 </div>
                 <div class="phone-form-row">
@@ -4464,7 +4467,7 @@ function openPromoteStrangerPreviewModal(name) {
         <div class="phone-forward-card">
             <div class="phone-forward-header">
                 <span>升级 NPC 为正式联系人</span>
-                <button class="phone-forward-close" type="button">✕</button>
+                <button class="phone-forward-close" type="button">${icon('close', 18)}</button>
             </div>
             <div class="phone-forward-body">
                 <div><b>姓名：</b>${escapeHtml(name)}</div>
@@ -4475,11 +4478,11 @@ function openPromoteStrangerPreviewModal(name) {
                 </div>
                 <div><b>完整人设：</b>${profileHtml}</div>
                 <p class="phone-promote-warn">
-                    ⚠ 升级后：
+                    ${icon('warn', 14)} 升级后：
                     <br>· 自动加入当前激活的世界书（${activeBooks.length ? escapeHtml(activeBooks.join(',')) : '无'}）
                     <br>· tempOrigin=true → 不会主动出现在朋友圈/小红书/论坛 fresh feed
                     <br>· 仅当你在聊天里主动 cue 时 AI 才会让 ta 出现
-                    <br>· 完整人设写入 contact.rawContent，✨ 按钮可重新提取 anchor
+                    <br>· 完整人设写入 contact.rawContent，联系人里的"AI"按钮可重新提取 anchor
                 </p>
             </div>
             <div class="phone-forward-footer">
@@ -4518,7 +4521,7 @@ function openGroupSettingsModal(groupId) {
     if (!group) return;
     const members = State.resolveGroupMembers(group);
     const memberRows = members.map(m => {
-        const tag = m.isDeleted ? '(已删除)' : (m.hasAnchor ? '✅有外貌' : '⚠无外貌');
+        const tag = m.isDeleted ? '(已删除)' : (m.hasAnchor ? '有外貌' : '无外貌');
         const tagClass = m.isDeleted ? 'phone-anchor-deleted' : (m.hasAnchor ? 'phone-anchor-ok' : 'phone-anchor-warn');
         return `<div class="phone-group-settings-row">
             <span>${escapeHtml(m.nameSnapshot)}</span>
