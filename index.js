@@ -3423,7 +3423,8 @@ function handleModelChange(model) {
     // v0.14.95 人设图按模型各存一套：换上新模型那一套，别的模型的留着
     const { have, missing } = from === model ? { have: 0, missing: 0 } : State.switchRefModel(from, model);
     State.save();
-    const tail = (have || missing) ? `：${have} 人有这个模型的人设图${missing ? `，${missing} 人还没有（到通讯录点"生成参考图"）` : ''}` : '';
+    // 形象按模型分开存：换模型后显示的是新模型那一份，之前抽的还留着
+    const tail = from === model ? '' : `。形象是按模型分开存的：之前抽的没丢，切回去还在${have ? `；这个模型下已有 ${have} 人抽过` : ''}`;
     try { window.smartImageGen?.onPhoneModel?.(model); } catch { /* 老版本画图插件 */ }
     toastr.success(`已切换到 ${model === 'real_auto' ? '真人照片' : `动漫（${model}）`}${tail}`);
     rerender();

@@ -2285,3 +2285,9 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .pp-actions .phone-btn.pp-roll, .pp-actions .phone-btn.pp-roll:hover { background: #2563eb; color: #fff; }
 .pp-actions .phone-btn.pp-roll:disabled { background: #93b4f5; color: #fff; }
 .pp-actions .phone-btn.pp-keep, .pp-actions .phone-btn.pp-keep:hover { background: #fff; color: #047857; }
+
+/* 形象按画图模型各存一份：现在这个模型下还没抽时，先拿别的模型下抽的那张顶着，标明是哪个模型的 */
+.pp-big-wrap { position: relative; width: 132px; }
+.pp-big-old { opacity: 0.72; }
+.pp-big-tag { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 3px 6px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); color: #fff; font-size: 11px; line-height: 1.4; text-align: center; }
+.pp-old { color: #475569; background: #e2e8f0; }
