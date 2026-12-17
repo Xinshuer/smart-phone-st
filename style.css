@@ -1917,3 +1917,169 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
     .xhs-card-title { font-size: 12px; }
     .phone-contact-anchor-edit { font-size: 12px; padding: 6px 8px; }
 }
+
+/* v0.14.95 人设图按模型各存一套：通讯录里提示别的模型已有的图 */
+.phone-contact-refs-note { font-size: 11px; opacity: 0.65; margin: 2px 0 4px; line-height: 1.3; }
+
+/* v0.14.95 弹窗是白底，但它挂在手机屏幕容器外面，字色跟着酒馆主题走：深色主题下标题和成员名是浅色字，
+ * 在白底上几乎看不见。这里给弹窗定死深色字。 */
+.phone-modal { color: #1f2937; }
+.phone-modal .phone-modal-hd, .phone-modal label, .phone-modal .phone-pick-name, .phone-modal .phone-group-settings-row { color: #1f2937; }
+
+/* v0.14.96 手机端补丁（12-17 在真机上看出来的） */
+@media (max-width: 768px), (pointer: coarse) {
+    /* 壳子占满屏时悬浮按钮的收起在 index.js 的 syncFloatVisible 里做（按钮是内联样式，这里管不到） */
+    /* 关闭键别压住状态栏右边的信号、电量图标 */
+    .smart-phone-statusbar { padding-right: 62px; }
+    .moments-toolbar-btn { white-space: nowrap; min-height: 38px; padding: 6px 2px; font-size: 13px; }
+    .phone-create-group-btn, .phone-create-group-icon-btn { min-height: 36px; padding: 8px 16px; font-size: 13px; }
+    #smart-phone-shell input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 20px; }
+    /* 图片角上的"重新生成"：28px 在手机上不好点中，加到 36px */
+    .phone-img-reroll-btn { width: 36px; height: 36px; font-size: 16px; top: 6px; right: 6px; }
+    .moments-like-btn, .moments-comment-btn { min-width: 44px; min-height: 40px; }
+}
+
+/* ─── 生图模型：画风两档 + 各自的模型列表（0.15.0） ─── */
+.phone-style-seg {
+    display: flex;
+    gap: 0;
+    margin: 4px 0 10px;
+    border: 1px solid rgba(37, 99, 235, 0.35);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #fff;
+}
+.phone-style-btn {
+    flex: 1 1 0;
+    min-height: 40px;
+    padding: 8px 6px;
+    border: none;
+    background: transparent;
+    color: #334155;
+    font-size: 14px;
+    cursor: pointer;
+}
+.phone-style-btn + .phone-style-btn { border-left: 1px solid rgba(37, 99, 235, 0.25); }
+.phone-style-btn.on { background: #2563eb; color: #fff; font-weight: 600; }
+.phone-model-group[hidden] { display: none; }
+.phone-model-group .phone-settings-row { margin-top: 6px; }
+@media (max-width: 600px), (pointer: coarse) {
+    .phone-style-btn { min-height: 46px; font-size: 16px; }
+}
+
+/* ─── 帖子下面的回复（0.15.0）：回复谁、楼主标记、等回复的提示、小红书评论框 ─── */
+.moments-comment-reply { color: #64748b; }
+.phone-feed-waiting { color: #64748b; font-size: 12px; font-style: normal; }
+.tb-op-tag, .tb-me-tag, .xhs-op-tag {
+    display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px;
+    font-size: 10px; font-weight: 600; line-height: 16px; vertical-align: 1px;
+}
+.tb-op-tag { background: #0b72df; color: #fff; }
+.tb-me-tag { background: #e2e8f0; color: #334155; }
+.xhs-op-tag { background: #ff2442; color: #fff; }
+.tb-reply-to, .xhs-reply-to { color: #64748b; }
+.xhs-comment-user.me { color: #334155; }
+#xhs-comment-input {
+    flex: 1; border: 1px solid rgba(255, 36, 66, 0.25); border-radius: 18px;
+    padding: 8px 12px; font-size: 13px; resize: none; max-height: 100px;
+    background: #fff; color: #1e293b; outline: none; font-family: inherit;
+}
+#xhs-comment-input:focus { border-color: #ff2442; }
+#xhs-comment-btn {
+    background: #ff2442; color: #fff; border: none; border-radius: 50%;
+    width: 36px; height: 36px; cursor: pointer; font-size: 16px;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+@media (max-width: 600px), (pointer: coarse) {
+    #xhs-comment-input, #tb-reply-input { font-size: 16px; min-height: 40px; }
+    #xhs-comment-btn, #tb-reply-btn { width: 42px; height: 42px; }
+    .phone-feed-waiting { font-size: 13px; }
+}
+
+/* ─── 图片占位：正在画（带秒数）、没画出来点一下再画（0.15.0） ─── */
+.phone-image-slot.phone-pic-working {
+    min-height: 120px; display: flex; align-items: center; justify-content: center;
+    color: #475569; font-size: 13px;
+    background: linear-gradient(100deg, rgba(0,0,0,0.05) 30%, rgba(0,0,0,0.10) 50%, rgba(0,0,0,0.05) 70%);
+    background-size: 200% 100%;
+    animation: phone-pic-working 1.6s linear infinite;
+}
+@keyframes phone-pic-working { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.phone-image-slot.phone-pic-failed { color: #b91c1c; font-size: 13px; line-height: 1.6; cursor: pointer; }
+.phone-pic-retry { display: inline-block; margin-top: 4px; padding: 6px 14px; border-radius: 14px; background: #2563eb; color: #fff; font-size: 13px; }
+
+/* ─── 弹窗里的字和输入框：不跟着酒馆的深色主题走，白底深字（0.15.0） ─── */
+.phone-forward-card .phone-forward-header { color: #0f172a; }
+.phone-forward-card .phone-forward-header span { color: #0f172a; font-weight: 600; }
+.phone-forward-card .pf-textarea,
+.phone-forward-card textarea,
+.phone-forward-card input[type="text"] {
+    background: #fff !important; color: #1e293b !important;
+    border: 1px solid rgba(100, 116, 139, 0.45);
+}
+.phone-forward-card .pf-textarea::placeholder { color: #94a3b8; }
+.phone-forward-card .pf-cmd-section-label { color: #334155; }
+
+/* ─── 手机上不好点、字太小的几处（0.15.0，按 384 宽量出来的） ─── */
+@media (max-width: 600px), (pointer: coarse) {
+    .smart-phone-tab small { font-size: 12px; }
+    .phone-section-toggle { min-width: 40px; min-height: 40px; font-size: 15px; }
+    .moments-submit-btn { min-height: 40px; min-width: 56px; padding: 8px 10px; font-size: 16px; }
+    .tb-nav-compose { min-height: 36px; padding: 6px 14px; font-size: 14px; }
+    .xhs-nav-compose { min-height: 36px; padding: 7px 14px; font-size: 14px; }
+    .phone-contact-ref.placeholder { font-size: 12px; }
+    .pf-cmd-section-label { font-size: 13px; }
+    .pf-cmd-image-empty, #pf-cmd-image-area small { font-size: 12px; }
+}
+
+/* ─── 匿名论坛（0.15.0）：沿用贴吧的结构，换成深色 ─── */
+.df-wrap { background: #16181d; color: #d7dae0; }
+.df-wrap .tb-nav { background: #23262e; }
+.df-wrap .tb-nav-compose { background: #7c3aed; border-color: #7c3aed; }
+.df-toolbar { display: flex; gap: 8px; padding: 8px 10px; background: #1c1f26; flex-shrink: 0; align-items: center; }
+.df-toolbar .df-want { flex: 1; min-width: 0; background: #2a2e37; color: #d7dae0; border-color: #3a3f4b; }
+.df-refresh, .df-more { background: #7c3aed; color: #fff; border: none; border-radius: 16px; padding: 8px 14px; font-size: 13px; cursor: pointer; white-space: nowrap; min-height: 36px; }
+.df-refresh:disabled, .df-more:disabled { opacity: 0.5; }
+.df-more { display: block; margin: 12px auto 16px; }
+.df-wrap .tb-card { background: #1e2129; border-bottom-color: #2b2f39; }
+.df-wrap .tb-card:active { background: #262a33; }
+.df-wrap .tb-card-title { color: #eef0f4; }
+.df-wrap .tb-card-preview { color: #a3a9b6; }
+.df-wrap .tb-card-footer { color: #8b92a0; }
+.df-wrap .tb-author { color: #b794f6; }
+.df-busy { color: #b794f6; text-align: center; }
+.df-pic-badge { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; background: #7c3aed; color: #fff; font-size: 11px; line-height: 17px; vertical-align: 1px; }
+.df-wrap .tb-floor-op, .df-wrap .tb-floor { background: #1e2129; border-bottom-color: #2b2f39; }
+.df-wrap .tb-floor-op { border-bottom-width: 4px; border-bottom-color: #14161a; }
+.df-wrap .tb-floor-author { color: #b794f6; }
+.df-wrap .tb-floor-content { color: #d7dae0; }
+.df-wrap .tb-floor-num, .df-wrap .tb-floor-time, .df-wrap .tb-floor-meta, .df-wrap .tb-reply-to { color: #8b92a0; }
+.df-wrap .tb-floor-av { background: #3a3f4b; color: #d7dae0; }
+.df-wrap .phone-empty, .df-wrap .phone-empty-inline { color: #a3a9b6; }
+.df-wrap .phone-thread-input { background: #1c1f26; border-top-color: #2b2f39; }
+#df-reply-input {
+    flex: 1; border: 1px solid #3a3f4b; border-radius: 18px; padding: 8px 12px; font-size: 13px;
+    resize: none; max-height: 100px; background: #2a2e37; color: #eef0f4; outline: none; font-family: inherit;
+}
+#df-reply-btn {
+    background: #7c3aed; color: #fff; border: none; border-radius: 50%; width: 36px; height: 36px;
+    cursor: pointer; font-size: 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.df-compose { height: 100%; overflow-y: auto; }
+.df-compose .phone-thread-header { background: #23262e; }
+.df-compose .phone-thread-title, .df-compose .phone-back { color: #eef0f4; }
+.df-compose .phone-input, .df-compose .phone-select { background: #2a2e37 !important; color: #eef0f4 !important; border-color: #3a3f4b !important; }
+.df-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 0; font-size: 13px; color: #a3a9b6; }
+.df-check { display: flex; align-items: center; gap: 8px; padding: 10px 12px; font-size: 13px; color: #d7dae0; }
+.df-check input { width: 20px; height: 20px; }
+.df-compose .tb-submit-btn { background: #7c3aed; }
+@media (max-width: 600px), (pointer: coarse) {
+    #df-reply-input { font-size: 16px; min-height: 40px; }
+    #df-reply-btn { width: 42px; height: 42px; }
+    .df-refresh, .df-more { min-height: 40px; font-size: 14px; }
+    .df-row, .df-check { font-size: 14px; }
+}
+@media (max-width: 600px), (pointer: coarse) {
+    .df-pic-badge, .tb-mine-badge { font-size: 12px; line-height: 18px; }
+}
+.phone-forward-card .pf-cmd-empty, .phone-forward-card .pf-cmd-empty small { color: #475569; }
