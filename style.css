@@ -2233,3 +2233,55 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .smart-phone-frame[data-app="messages"]:has(#phone-thread-body) .phone-thread-header { background: #fff; padding: 6px 6px 8px; flex-shrink: 0; }
 .smart-phone-frame[data-app="messages"]:has(#phone-thread-body) .phone-thread-body { height: auto; flex: 1; min-height: 0; }
 .smart-phone-frame[data-app="messages"]:has(#phone-thread-body) .phone-thread-input { position: static; flex-shrink: 0; padding: 8px 10px; }
+
+/* ═══ 通讯录和"这张卡"（0.17.0）═══
+ * 选了卡就自动读世界书里的人物。通讯录一人一行，点开才看形象、抽形象。 */
+.pp-search { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 0 12px; height: 40px; border-radius: 12px; background: rgba(255, 255, 255, 0.85); box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.07); color: #64748b; }
+.pp-search input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 14px; color: #1e293b; height: 100%; }
+.pp-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.pp-list { display: flex; flex-direction: column; gap: 6px; }
+.phone-contact-row.pp-row { display: block; padding: 0; margin: 0; background: #fff; border: none; border-radius: 14px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06); overflow: hidden; }
+.pp-row[hidden] { display: none !important; }
+.pp-head { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 10px; cursor: pointer; min-height: 56px; }
+.pp-head:active { background: rgba(37, 99, 235, 0.05); }
+.pp-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; object-position: 50% 18%; flex-shrink: 0; background: #e2e8f0; }
+.pp-avatar-empty { display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600; color: #475569; background: linear-gradient(145deg, #e6eefb, #d5e0f5); }
+.pp-main { flex: 1; min-width: 0; }
+.pp-name { font-size: 15px; font-weight: 600; color: #0f172a; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; }
+.pp-sub { font-size: 12px; color: #64748b; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-state { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 9px; flex-shrink: 0; }
+.pp-ok { color: #047857; background: #d1fae5; }
+.pp-try { color: #b45309; background: #fef3c7; }
+.pp-chat { flex-shrink: 0; min-height: 36px; padding: 0 12px; border-radius: 18px; font-size: 13px; background: rgba(37, 99, 235, 0.09); color: #1d4ed8; border: none; font-weight: 600; }
+.pp-row.open .pp-head { border-bottom: 1px solid #eef2f7; }
+.pp-detail { display: grid; grid-template-columns: 132px 1fr; gap: 12px; padding: 12px; background: #f8fafc; }
+.pp-big { width: 132px; aspect-ratio: 3 / 4; height: auto; border-radius: 12px; object-fit: cover; object-position: 50% 15%; cursor: zoom-in; background: #e2e8f0; }
+.pp-big-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #94a3b8; font-size: 12px; cursor: default; border: 1.5px dashed #cbd5e1; background: #fff; box-sizing: border-box; }
+.pp-side { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.pp-actions { display: flex; flex-direction: column; gap: 8px; }
+.pp-actions .phone-btn { min-height: 40px; border-radius: 12px; font-size: 14px; font-weight: 600; width: 100%; }
+.pp-roll { background: #2563eb; color: #fff; border: none; }
+.pp-keep { background: #fff; color: #047857; border: 1.5px solid #34d399; }
+.pp-hint { margin: 0; font-size: 12px; line-height: 1.55; color: #64748b; }
+.pp-more { grid-column: 1 / -1; font-size: 13px; color: #475569; }
+.pp-more summary { cursor: pointer; padding: 6px 0; color: #64748b; font-size: 12px; }
+.pp-label { display: block; font-size: 12px; color: #64748b; margin: 6px 0 4px; }
+.pp-remove { margin-top: 10px; min-height: 36px; border-radius: 10px; background: #fff; color: #b91c1c; border: 1px solid #fecaca; font-size: 13px; }
+.pp-none { text-align: center; color: #64748b; font-size: 13px; padding: 24px 0; }
+.pp-other { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 14px 0 6px; font-size: 12px; color: #64748b; cursor: pointer; }
+.pp-other input { width: 18px; height: 18px; }
+
+.card-sum { background: rgba(255, 255, 255, 0.8); border-radius: 12px; padding: 4px 12px; margin: 8px 0 12px; box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.06); }
+.card-sum-row { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #eef2f7; font-size: 14px; line-height: 1.5; }
+.card-sum-row:last-child { border-bottom: none; }
+.card-sum-k { flex: 0 0 48px; color: #64748b; }
+.card-sum-v { flex: 1; min-width: 0; color: #0f172a; word-break: break-all; }
+.card-sum-v small { color: #64748b; font-size: 12px; }
+.card-sum-v a { color: #2563eb; }
+.card-go { width: 100%; min-height: 44px; border-radius: 12px; background: #2563eb; color: #fff; border: none; font-size: 15px; font-weight: 600; margin-bottom: 10px; }
+.card-auto input { width: 20px; height: 20px; }
+.pp-row .phone-btn.pp-chat { background: rgba(37, 99, 235, 0.09); color: #1d4ed8; border: none; }
+.pp-row .phone-btn.pp-chat:active { background: rgba(37, 99, 235, 0.18); }
+.pp-actions .phone-btn.pp-roll, .pp-actions .phone-btn.pp-roll:hover { background: #2563eb; color: #fff; }
+.pp-actions .phone-btn.pp-roll:disabled { background: #93b4f5; color: #fff; }
+.pp-actions .phone-btn.pp-keep, .pp-actions .phone-btn.pp-keep:hover { background: #fff; color: #047857; }

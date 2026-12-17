@@ -22,7 +22,7 @@ import { generatePicPromptForContext, generatePicPromptViaPhoneApi } from './lib
 import { testPhoneApi, fetchProviderModels, callPhoneApi } from './lib/phone-api.js';
 import { generateStrangerComments, generateFreshFeed } from './lib/xhs-api.js';
 import { generateFreshPosts, generatePostReplies } from './lib/forum-api.js';
-import { renderMessageList, renderThread, renderMessagesSubTabs, renderContactsTab, renderGroupThread, renderCreateGroupModal, renderGroupPhotoModeModal, renderGroupPhotoMemberPickModal, isGroupThread } from './lib/apps/messages.js';
+import { renderMessageList, renderThread, renderMessagesSubTabs, renderContactsTab, bindContactsTab, setOpenPerson, renderGroupThread, renderCreateGroupModal, renderGroupPhotoModeModal, renderGroupPhotoMemberPickModal, isGroupThread } from './lib/apps/messages.js';
 import { renderForum, bindForumHandlers, setForumView as forumSetView, getForumDetailId, BOARDS as FORUM_BOARDS } from './lib/apps/forum.js';
 import { renderMoments, bindMomentsHandlers, setMomentsView as momentsSetView } from './lib/apps/moments.js';
 import { generateContactMoments, generateMomentReplies } from './lib/moments-api.js';
@@ -260,6 +260,7 @@ function injectPhoneShell() {
     makeFrameDraggable(phoneRoot.querySelector('.smart-phone-frame'), phoneRoot);
 
     rerender();
+    autoLinkAndRefresh();
     setInterval(updateStatusBar, 30_000);
     updateStatusBar();
 }
@@ -469,24 +470,31 @@ async function rerender() {
                 screen.querySelector('#phone-create-group-btn')?.addEventListener('click', openCreateGroupModal);
                 screen.querySelector('#phone-create-group-empty')?.addEventListener('click', openCreateGroupModal);
             } else {
-                // Contacts sub-tab handlers (same handlers as settings contacts section)
-                screen.querySelectorAll('.phone-gen-ref').forEach((btn) => {
-                    btn.addEventListener('click', () => handleGenRef(btn.dataset.name, btn));
-                });
-                screen.querySelectorAll('.phone-lock-ref').forEach((btn) => {
-                    btn.addEventListener('click', () => handleLockRef(btn.dataset.name));
-                });
-                screen.querySelectorAll('.phone-contact-anchor-edit').forEach((inp) => {
-                    const save = () => handlePromptEdit(inp.dataset.name, inp.value.trim());
-                    inp.addEventListener('blur', save);
-                    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); inp.blur(); } });
-                });
-                screen.querySelectorAll('.phone-contact-ref[src]').forEach((img) => {
-                    img.addEventListener('click', () => window.open(img.src, '_blank'));
-                });
-                screen.querySelectorAll('.phone-gen-appearance').forEach((btn) => {
-                    btn.addEventListener('click', () => handleGenerateAppearance(btn.dataset.name, btn));
-                });
+                // 联系人页：一人一行，点开才有形象和"抽一张"；点开时再给里面的按钮绑事件
+                const bindPersonDetail = (scope) => {
+                    scope.querySelectorAll('.phone-gen-ref').forEach((btn) => {
+                        btn.addEventListener('click', () => handleGenRef(btn.dataset.name, btn));
+                    });
+                    scope.querySelectorAll('.phone-lock-ref').forEach((btn) => {
+                        btn.addEventListener('click', () => handleLockRef(btn.dataset.name));
+                    });
+                    scope.querySelectorAll('.phone-contact-anchor-edit').forEach((inp) => {
+                        const save = () => handlePromptEdit(inp.dataset.name, inp.value.trim());
+                        inp.addEventListener('blur', save);
+                        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); inp.blur(); } });
+                    });
+                    scope.querySelectorAll('.phone-contact-ref[src]').forEach((img) => {
+                        img.addEventListener('click', () => window.open(img.src, '_blank'));
+                    });
+                    scope.querySelectorAll('.phone-gen-appearance').forEach((btn) => {
+                        btn.addEventListener('click', () => handleGenerateAppearance(btn.dataset.name, btn));
+                    });
+                    scope.querySelectorAll('.phone-remove-contact').forEach((btn) => {
+                        btn.addEventListener('click', () => { setOpenPerson(''); handleRemoveContact(btn.dataset.name); });
+                    });
+                };
+                bindPersonDetail(screen);
+                bindContactsTab(screen, bindPersonDetail);
                 // v0.14.1 / v0.14.2 联系人 tab 「💬 开始聊天」 → 加进 activeChats + 进入会话
                 screen.querySelectorAll('.phone-start-chat').forEach((btn) => {
                     btn.addEventListener('click', () => {
@@ -635,6 +643,10 @@ async function rerender() {
             onGenAppearance: handleGenerateAppearance,
             // World-book scoped contacts (v0.10.4)
             onShowAllToggle: handleShowAllContactsToggle,
+            onAutoLinkToggle: handleAutoLinkToggle,
+            onRestoreHidden: handleRestoreHiddenPeople,
+            onOpenContacts: () => { currentApp = 'messages'; currentThread = null; currentMessagesSubTab = 'contacts'; rerender(); },
+            getAutoLinkInfo: () => autoLinkInfo,
             onBatchAssignOrphans: openBatchAssignOrphansModal,
             onDeleteOrphans: handleDeleteAllOrphans,
             onImportFromOtherWorld: openImportFromOtherWorldModal,
@@ -678,6 +690,7 @@ function bindEvents() {
         pendingPostCommand = null;
         xhsSetView('feed'); forumSetView('feed'); momentsSetView('feed');
         rerender();
+        autoLinkAndRefresh();      // 换了卡、换了聊天：重新读这张卡的世界书
     });
 }
 
@@ -851,7 +864,10 @@ async function onPromptReady(eventData) {
         }
     }
 
-    const contacts = s.contacts.map((c) => ({ name: c.name, note: c.note }));
+    // 名单只列这张卡的人（原来把所有卡的联系人都列进去）；人多时只列名字
+    const listed = s.worldbook?.showAllContacts ? s.contacts : partitionContacts(s.contacts, getActiveBookNames()).visible;
+    const forList = listed.length ? listed : s.contacts;
+    const contacts = forList.map((c) => ({ name: c.name, note: forList.length > 12 ? '' : (c.title || c.note) }));
     const lore = (s.worldbook?.importedEntries || []).filter((e) => e.type === 'lore' && e.enabled);
 
     // v0.14.0 当前 thread 是群聊时，主动注入所有群成员的核心人设
@@ -866,7 +882,7 @@ async function onPromptReady(eventData) {
                 .filter(m => !m.isDeleted && m.contact)
                 .map(m => ({
                     name: m.nameSnapshot,
-                    profile: (m.contact.rawContent || m.contact.note || '').slice(0, 600),
+                    profile: (contactText(m.contact) || m.contact.note || '').slice(0, 600),
                 }));
             activeGroup = { name: group.name, members };
         }
@@ -1745,7 +1761,7 @@ async function onMessageReceived() {
                 if (info.platform === '朋友圈') {
                     const post = State.findMomentsPost(chatId, info.postId);
                     // v0.14.75 fallback NPC 池跟随当前激活世界书（同 refresh 规则）
-                    const contacts = getActiveBookContactsForFeed();
+                    const contacts = feedCast(chatId, 8, post?.authorName || '');
                     if (post) await generateMomentReplies(chatId, info.postId, post, contacts, ctx);
                 } else if (info.platform === '论坛') {
                     const post = State.findForumPost(chatId, info.postId);
@@ -2045,8 +2061,10 @@ async function handleMomentsClear() {
 // anchor.referenceImage / seed 永远不动。
 // 老数据（0.14.27 之前）首次扫描仅 backfill sourceHash，不动 anchor.prompt 防止覆盖用户手编。
 async function handleSettingsRefresh() {
-    toastr.info('扫描世界书 + 同步联系人…');
+    toastr.info('正在重新读这张卡的世界书…');
     try {
+        const link = await autoLinkPeople();
+        if (link?.added) toastr.success(`通讯录加了 ${link.added} 个人`);
         const result = await State.resyncContacts(WB.resyncContactsFromActiveBooks);
         const { backfilled, updated, unchanged, missing } = result;
         const parts = [];
@@ -2054,15 +2072,125 @@ async function handleSettingsRefresh() {
         if (backfilled > 0) parts.push(`${backfilled} 条首次记录 hash（老数据，未动外貌）`);
         if (unchanged > 0) parts.push(`${unchanged} 未变`);
         if (missing > 0) parts.push(`${missing} 条目在激活世界书中找不到`);
-        const msg = parts.length ? parts.join('，') : '无可同步的联系人';
+        const msg = parts.length ? parts.join('，') : `读好了：这张卡 ${autoLinkInfo.people} 个人物`;
         if (updated > 0) toastr.success(msg);
-        else if (missing > 0) toastr.warning(msg);
         else toastr.info(msg);
     } catch (e) {
         console.warn('[smart-phone] resync failed:', e);
         toastr.error('同步失败，看 console');
     }
     rerender();
+}
+
+// ── 选了卡就自动读它的世界书（0.17.0）──
+// 用户原话："选择卡后我们的插件就直接读这张卡的世界书，甄别人物/世界观，用户要做的只有去联系人那里 roll 自己想要的角色形象"。
+// 每次换聊天、打开手机时跑一遍：认出世界书里的人物 → 通讯录里没有的加上，档案改过的同步。
+// 档案正文不存进设置（放在 worldbook.js 的内存里），联系人里只留名字、一句话身份、外貌 tag、人设图。
+/** “拿掉的人”名单里的一项：哪张卡的谁。 */
+const hideKey = (book, name) => `${name}@@${book || ''}`;
+let autoLinkBusy = null;
+let autoLinkInfo = { books: [], people: 0, added: 0, world: [], at: 0 };
+window.__smartPhone_autoLink = () => autoLinkInfo;
+function autoLinkPeople() {
+    if (autoLinkBusy) return autoLinkBusy;
+    autoLinkBusy = (async () => {
+        const s = State.load();
+        if (!s.worldbook) s.worldbook = {};
+        let changed = false, added = 0;
+        try {
+            const people = await WB.detectPeople();     // 顺带把档案正文放进内存
+            const hidden = new Set(s.worldbook.hiddenPeople || []);
+            if (s.worldbook.autoLink !== false) {
+                for (const p of people) {
+                    if (hidden.has(hideKey(p.bookName, p.name))) continue;
+                    const fresh = WB.personToContact(p);
+                    const old = s.contacts.find(c => c.name === p.name);
+                    if (!old) { State.upsertContact(fresh); added++; changed = true; continue; }
+                    const sb = Array.isArray(old.sourceBook) ? old.sourceBook : (old.sourceBook ? [old.sourceBook] : []);
+                    if (!sb.includes(p.bookName)) { old.sourceBook = [...sb, p.bookName]; changed = true; }
+                    // 不同的卡里有同名的人（四十多张卡，近三成名字重复）：联系人按名字只有一个，
+                    // 身份、外貌 tag、人设图每张卡各存一份（old.cards），换到哪张卡就把哪张卡的那份摆上来
+                    const curCard = old.cardOf || old.bookName || sb[0] || '';
+                    if (curCard && curCard !== p.bookName) {
+                        if (!old.cards) old.cards = {};
+                        old.cards[curCard] = {
+                            title: old.title, note: old.note, sourceHash: old.sourceHash, worldbookUid: old.worldbookUid,
+                            hasDraw: old.hasDraw, auto: old.auto, anchor: old.anchor, rawContent: old.rawContent,
+                        };
+                        const mine = old.cards[p.bookName];
+                        delete old.cards[p.bookName];
+                        delete old.rawContent;
+                        Object.assign(old, mine || {
+                            title: fresh.title, note: fresh.note, sourceHash: fresh.sourceHash, worldbookUid: fresh.worldbookUid,
+                            hasDraw: fresh.hasDraw, auto: true, anchor: fresh.anchor,
+                        });
+                        if (old.rawContent === undefined) delete old.rawContent;
+                        old.bookName = p.bookName;
+                        old.cardOf = p.bookName;
+                        changed = true;
+                    }
+                    if (!old.cardOf) { old.cardOf = p.bookName; changed = true; }
+                    const firstAuto = !old.auto;        // 原来手动导入的，头一回转成自动的：哈希算法不一样，不当成内容改了
+                    if (firstAuto || old.title !== p.title || old.hasDraw !== p.hasDraw || old.worldbookUid !== p.uid) changed = true;
+                    old.auto = true;
+                    old.title = p.title;
+                    old.hasDraw = p.hasDraw;
+                    old.note = fresh.note;
+                    old.worldbookUid = p.uid;
+                    if (!old.bookName) old.bookName = p.bookName;
+                    if (old.rawContent && p.content) { delete old.rawContent; changed = true; }   // 正文改从内存取，设置文件瘦身
+                    if (!old.anchor) old.anchor = { prompt: '', seed: null, locked: false, referenceImage: null };
+                    if (old.sourceHash !== fresh.sourceHash) {
+                        old.sourceHash = fresh.sourceHash;
+                        changed = true;
+                        if (!old.anchor.locked) {
+                            if (fresh.anchor.prompt && (p.drawLook || !firstAuto || !old.anchor.prompt)) old.anchor.prompt = fresh.anchor.prompt;
+                            if (!firstAuto) {           // 卡里这个人的档案或画图条目真改了：旧的人设图作废
+                                if (old.anchor.sdPrompt) { old.anchor.sdPrompt = null; old.anchor.sdPromptStale = true; }
+                                State.clearRefImages(old.anchor);
+                            }
+                        }
+                    }
+                }
+            }
+            if (changed) State.save();
+            const world = await WB.getEffectiveWorldContextEntries(State.getWorldContext());
+            autoLinkInfo = {
+                books: WB.getActiveBookNames(), people: people.length, added, at: Date.now(),
+                hidden: people.filter(p => hidden.has(hideKey(p.bookName, p.name))).length,
+                world: world.map(w => w.name),
+                worldManual: (State.getWorldContext() || []).some(w => WB.getActiveBookNames().includes(w.bookName)),
+            };
+            if (added) console.log(`[smart-phone] 通讯录自动加了 ${added} 个人（这张卡的世界书里认出 ${people.length} 个）`);
+        } catch (e) {
+            console.warn('[smart-phone] 自动读世界书没成', e);
+        }
+        return { changed, added };
+    })().finally(() => { autoLinkBusy = null; });
+    return autoLinkBusy;
+}
+/** 换聊天、打开手机时调：同步完有变化就重画一遍界面。 */
+function autoLinkAndRefresh() {
+    autoLinkPeople().then((r) => { if (r?.changed || currentApp === 'settings') rerender(); }).catch(() => {});
+}
+
+/** 联系人的档案正文：老的手动导入的存在联系人里，自动认出来的从内存取。 */
+function contactText(c) {
+    if (!c) return '';
+    return String(c.rawContent || WB.personText(c.name) || '');
+}
+
+/** 帖子、评论里出场的人：这个聊天里聊过的占一半，其余每回换着来（一张卡七八十个人，不能每次都是头几个）。 */
+function feedCast(chatId, n = 6, exclude = '') {
+    const all = getActiveBookContactsForFeed().filter(c => c.name !== exclude);
+    if (all.length <= n) return all;
+    const cs = State.getChatState(chatId);
+    const talked = new Set([...(cs.activeChats || []), ...Object.keys(cs.threads || {}).filter(k => (cs.threads[k] || []).length)]);
+    const mix = (arr) => arr.map(x => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    const a = mix(all.filter(c => talked.has(c.name)));
+    const b = mix(all.filter(c => !talked.has(c.name)));
+    const head = a.slice(0, Math.ceil(n / 2));
+    return [...head, ...b, ...a.slice(head.length)].slice(0, n);
 }
 
 // v0.14.75 朋友圈/小红书/论坛 NPC 池跟随当前激活世界书。
@@ -2086,14 +2214,15 @@ function getActiveBookContactsForFeed() {
 async function handleMomentsRefresh() {
     // v0.14.10 fresh feed 排除 tempOrigin: true 联系人 (升级自陌生人的临时 NPC 不主动发朋友圈)
     // v0.14.75 + filter by current active worldbook (sourceBook ∩ activeBooks)
-    const contacts = getActiveBookContactsForFeed();
+    const ctx = getContext();
+    const chatId = ctx.chatId || 'default';
+    // 一回 4 个人（每人一两条、每条一张图）：人再多，电脑一次要画的图太多，别的图都得排在后面等
+    const contacts = feedCast(chatId, 4);
     if (!contacts.length) {
-        toastr.warning('当前世界书下无联系人 — 切换世界书 / 在设置中导入');
+        toastr.warning('这张卡的世界书里没认出人物（设置 → 这张卡 里可以重新读取）');
         return;
     }
     toastr.info('生成朋友圈动态…');
-    const ctx = getContext();
-    const chatId = ctx.chatId || 'default';
     // v0.14.27 自动跟随当前激活世界书：filter stale + fallback 抽 lore
     const worldCtxEntries = await WB.getEffectiveWorldContextEntries(State.getWorldContext());
     const worldContextText = worldCtxEntries.length ? await WB.fetchWorldContextText(worldCtxEntries, { maxCharsPerEntry: 800 }) : '';
@@ -2124,8 +2253,8 @@ async function handleMomentsSubmit({ content, images = [] }) {
     State.appendMoments(chatId, [post]);
     momentsSetView('feed');
     rerender();
-    // v0.14.75 评论池跟随当前激活世界书（同 refresh 规则）
-    const contacts = getActiveBookContactsForFeed();
+    // v0.14.75 评论池跟随当前激活世界书（同 refresh 规则）；人多时每回换着来
+    const contacts = feedCast(chatId, 8);
     if (contacts.length) {
         toastr.info('等待联系人评论…');
         setTimeout(async () => {
@@ -2191,7 +2320,11 @@ function findContactByName(name) {
 /** 给评论区回话的人看的档案：身份、脾气、称呼那一段，不要外貌 tag。 */
 function feedProfile(contact) {
     if (!contact) return '';
-    return String(contact.rawContent || contact.note || '').replace(/\s+/g, ' ').slice(0, 420);
+    // 档案开头的身份那几行（外貌那一大段不要）+ 性格条目里讲脾气、讲怎么待他的那两行
+    const head = contactText(contact).split(/\n\s*(?:appearance|外貌|look)\b/i)[0];
+    const traits = WB.personTraits(contact.name).split('\n')
+        .filter(l => /^\s*(?:辈分|性格|口癖|说话方式|语气|对\{\{user\}\})\s*[:：]/.test(l)).slice(0, 4).join(' ');
+    return (`${head} ${traits}`.replace(/\s+/g, ' ').trim() || String(contact.note || '')).slice(0, 520);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -2303,7 +2436,7 @@ async function darkForumEntry() {
 
 /** 论坛上刷得到的人：当前世界书里导入成联系人的。 */
 function darkForumWomen() {
-    return getActiveBookContactsForFeed().map(c => ({ name: c.name, profile: String(c.rawContent || c.note || '').replace(/\s+/g, ' ').slice(0, 700) }));
+    return getActiveBookContactsForFeed().map(c => ({ name: c.name, profile: String(contactText(c) || c.note || '').replace(/\s+/g, ' ').slice(0, 700) }));
 }
 
 function darkPosts(chatId) {
@@ -2550,6 +2683,11 @@ async function handleImportContact(uid, bookName) {
     if (drawLook) fresh.anchor.prompt = drawLook;
     // Preserve existing anchor + merge sourceBook arrays (don't reset reference image / seed on re-import)
     const existing = State.findContact(fresh.name);
+    // 自动读进来的人已经在通讯录里：不再走手动导入那一套（两边算内容指纹的办法不一样，会把她的形象当成过期的清掉）
+    if (existing?.auto && (existing.sourceBook || []).includes(fresh.bookName)) {
+        toastr.info(`${fresh.name} 已经在通讯录里了`);
+        return;
+    }
     if (existing) {
         const oldSb = Array.isArray(existing.sourceBook) ? existing.sourceBook : (existing.sourceBook ? [existing.sourceBook] : []);
         const newSb = Array.isArray(fresh.sourceBook) ? fresh.sourceBook : (fresh.sourceBook ? [fresh.sourceBook] : []);
@@ -2603,8 +2741,8 @@ async function handleGenRef(name, btn) {
         return toastr.warning('请先安装并启用 smart-image-gen 扩展');
     }
     // Show loading state
-    const origText = btn?.textContent || '生成参考图';
-    if (btn) { btn.textContent = '生成中…'; btn.disabled = true; }
+    const origText = btn?.textContent || '抽一张形象';
+    if (btn) { btn.textContent = '正在画…'; btn.disabled = true; }
 
     try {
         const { imageUrl, seed } = await window.smartImageGen.generateReferenceImage({
@@ -2618,7 +2756,7 @@ async function handleGenRef(name, btn) {
         State.setRefImage(c.anchor, State.load().imageGen.currentModel, imageUrl, seed);
         State.save();
         rerender();
-        toastr.success(`${name} 参考图已生成 — 满意请点「保持」锁定外貌`);
+        toastr.success(`${name} 的形象抽好了，满意就点「就用这张」`);
     } catch (err) {
         console.error(err);
         toastr.error(`生成失败: ${err.message || err}`);
@@ -2638,14 +2776,15 @@ function handlePromptEdit(name, prompt) {
 // （供 entryToContact 在 import 时 + resyncContactsFromActiveBooks 检测变更时复用）
 async function handleGenerateAppearance(name, btn) {
     const c = State.findContact(name);
-    if (!c?.rawContent) return toastr.warning('联系人没有世界书内容，无法生成外貌 tags');
+    const rawContent = contactText(c);
+    if (!rawContent) return toastr.warning('这个联系人没有世界书里的档案，没法提取外貌 tag');
 
     const origText = btn?.innerHTML || '';
     if (btn) { btn.textContent = '…'; btn.disabled = true; }
 
     try {
         // === Phase 2: 优先尝试【视觉档案】表（确定性 + 零 API 消耗）===
-        const profile = WB.extractVisualProfile(c.rawContent);
+        const profile = WB.extractVisualProfile(rawContent);
         if (profile) {
             const { appearance, full } = WB.buildAppearanceFromProfile(profile);
             if (!c.anchor) c.anchor = {};
@@ -2744,7 +2883,7 @@ FULL: masterpiece, best quality, highres, absurdres, intricate details, (lavende
 
 角色设定（中文）：
 
-${c.rawContent}
+${rawContent}
 
 按示例风格输出 APPEARANCE 和 FULL 两段：
 - 总数 **55-75 个 tag**（数过，不能超 75）
@@ -2812,13 +2951,52 @@ function handleLockRef(name) {
     c.anchor.locked = !c.anchor.locked;
     State.save();
     rerender();
-    toastr.info(c.anchor.locked ? `已锁定 ${name} 的外貌锚点` : `已解锁`);
+    toastr.info(c.anchor.locked ? `${name} 的形象定下来了` : '解除了，可以重新抽');
 }
 
 function handleRemoveContact(name) {
-    if (!confirm(`移除联系人 ${name}?`)) return;
+    const c = State.findContact(name);
+    const s = State.load();
+    if (c?.auto && s.worldbook?.autoLink !== false) {
+        if (!confirm(`把 ${name} 从手机里拿掉？\n\n在这张卡里，她不会再出现在通讯录、朋友圈和论坛里；她的形象也会删掉。\n以后想找回来：设置 → 这张卡 → 都找回来。`)) return;
+        if (!s.worldbook) s.worldbook = {};
+        const book = c.cardOf || c.bookName || WB.getActiveBookNames()[0] || '';
+        s.worldbook.hiddenPeople = [...new Set([...(s.worldbook.hiddenPeople || []), hideKey(book, name)])];
+        // 别的卡里还有同名的人：只去掉这张卡的那一份，把别的卡存着的那份摆上来
+        const others = Object.keys(c.cards || {});
+        if (others.length) {
+            const next = others[0];
+            Object.assign(c, c.cards[next]);
+            delete c.cards[next];
+            c.cardOf = next;
+            c.bookName = next;
+            c.sourceBook = (Array.isArray(c.sourceBook) ? c.sourceBook : []).filter(b => b !== book);
+            State.save();
+            rerender();
+            return;
+        }
+    } else if (!confirm(`移除联系人 ${name}?`)) return;
     State.removeContact(name);
     rerender();
+}
+function handleRestoreHiddenPeople() {
+    const s = State.load();
+    if (!s.worldbook) s.worldbook = {};
+    // 只找回这张卡拿掉的人；别的卡拿掉的留着
+    const active = new Set(WB.getActiveBookNames());
+    s.worldbook.hiddenPeople = (s.worldbook.hiddenPeople || []).filter((k) => {
+        const i = String(k).lastIndexOf('@@');
+        return i >= 0 && !active.has(String(k).slice(i + 2));
+    });
+    State.save();
+    autoLinkPeople().then((r) => { toastr.success(r?.added || r?.changed ? '找回来了' : '没有要找回的人'); rerender(); });
+}
+function handleAutoLinkToggle(on) {
+    const s = State.load();
+    if (!s.worldbook) s.worldbook = {};
+    s.worldbook.autoLink = !!on;
+    State.save();
+    if (on) autoLinkAndRefresh(); else rerender();
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -2827,6 +3005,11 @@ function handleRemoveContact(name) {
 
 function handleShowAllContactsToggle(checked) {
     setShowAllContactsFlag(checked);
+    // 联系人页、发帖选人读的是存下来的这一项（原来只改了内存里的标记，联系人页的勾选不起作用）
+    const st = State.load();
+    if (!st.worldbook) st.worldbook = {};
+    st.worldbook.showAllContacts = !!checked;
+    State.save();
     rerender();
 }
 
@@ -3908,7 +4091,7 @@ async function submitCommandPost({ targetName, platform, instruction, imageUrls 
     // v0.14.29 同回合 NPC 评论：把当前联系人池传给 OOC 让 AI 一次性生成主帖 + 3-6 条评论
     // v0.14.76 仅 platform === '朋友圈' 时用联系人池（半熟人评论网），论坛/小红书走陌生网友（不传）
     const contactNames = platform === '朋友圈'
-        ? getActiveBookContactsForFeed().map(c => c.name).filter(n => n !== targetName)
+        ? feedCast(chatId, 8, targetName).map(c => c.name)
         : [];
     const ooc = Protocol.buildPostCommandOOC({
         targetName, time, platform, instruction, imageCount: imageUrls.length,
