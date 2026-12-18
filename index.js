@@ -664,6 +664,7 @@ async function rerender() {
                 screen.querySelector('#pp-batch-ref')?.addEventListener('click', () => handleBatchGenRef());
                 screen.querySelector('#pp-batch-reroll')?.addEventListener('click', () => handleBatchGenRef('reroll'));
                 screen.querySelector('#pp-unlock-all')?.addEventListener('click', () => handleUnlockAllRefs());
+                screen.querySelector('#pp-lock-all')?.addEventListener('click', () => handleLockAllRefs());
                 screen.querySelector('#pp-batch-stop')?.addEventListener('click', (e) => {
                     if (batchRefRun) { batchRefRun.stop = true; e.currentTarget.textContent = '画完这张就停'; e.currentTarget.disabled = true; }
                 });
@@ -4235,6 +4236,22 @@ function handleUnlockAllRefs() {
     const n = State.unlockAllRefs(names);
     rerender();
     toastr.success(`解除了 ${n} 个人的形象。想换哪个点开她"换一张"，想全换点上面的"全部换一张"`, '', { timeOut: 7000 });
+}
+
+/**
+ * 一键定下来：列着的人里眼前有形象、还没定下来的，都把眼前这张定下来。没有形象的人不动（先去抽）。
+ * 要问一句：定下来以后再点"全部解除"，原来单独定的和这回一起定的会一块儿解除，回不到"只定了那几个"。
+ */
+function handleLockAllRefs() {
+    if (batchRefRun?.running) return toastr.info('正在抽形象，等它画完或者停下再定');
+    const listed = listedPeople();
+    const names = State.looseRefNames(listed);
+    if (!names.length) return toastr.info('列着的人里没有还没定下来的形象');
+    const noImg = listed.filter(n => !State.findContact(n)?.anchor?.referenceImage).length;
+    if (!confirm(`把 ${names.length} 个人眼前这张形象都定下来？\n\n定下来以后"换一张""全部换一张"都不动它们，想改再解除${noImg ? `；还没有形象的 ${noImg} 人不动` : ''}。`)) return;
+    const n = State.lockAllRefs(names);
+    rerender();
+    toastr.success(`${n} 个人的形象定下来了。想换哪个点开她"解除"，想全放开点"全部解除"`, '', { timeOut: 7000 });
 }
 
 function handleRemoveContact(name) {

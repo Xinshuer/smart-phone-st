@@ -2378,8 +2378,10 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 
 /* ══ 0.22.2：全部解除、图不在了 ══ */
 .pp-unlock { background: rgba(100, 116, 139, 0.08); }
-.pp-unlock .pp-batch-note { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: #475569; }
+.pp-unlock .pp-batch-note { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: #475569; min-width: 96px; }
 .pp-unlock-all { background: #fff; color: #334155; border: 1px solid #cbd5e1; border-radius: 16px; padding: 7px 14px; font-size: 13px; }
+/* 0.22.7：全部定下来（跟"全部解除"并排，窄屏上自己换行） */
+.pp-lock-all { background: #334155; color: #fff; border: 1px solid #334155; border-radius: 16px; padding: 7px 14px; font-size: 13px; }
 .pp-state.pp-lost { color: #b45309; background: #fef3c7; }
 .phone-pic-missing {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
