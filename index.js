@@ -3875,9 +3875,7 @@ async function genRefCore(name) {
     // 形象的图在电脑上被删了（State.markRefLost 记的）：种子和脸的配法还留着，照原样重画一张，画出来还是原来那个样子
     const lost = State.refIsLost(c.anchor);
     const same = !!c.anchor?.locked || lost;
-    // 这个模型下还没有图、别的模型下定下来过：照定下来那张的脸画（种子不带过去，换了模型种子没有意义），画出来还是定下来的
-    const kept = same ? null : State.lockedElsewhere(c.anchor);
-    const keepLocked = !!c.anchor?.locked || !!kept;
+    const keepLocked = !!c.anchor?.locked;
     const out = await window.smartImageGen.generateReferenceImage({
         characterName: name,
         anchorPrompt: c.anchor?.prompt || '',
@@ -3885,7 +3883,7 @@ async function genRefCore(name) {
         existingSeed: same ? c.anchor.seed : null,
         // 脸型五官按哪个数配：定下来的形象照原来的；头一回抽用 0——没有形象的时候帖子里画她就是按 0 配的脸，
         // 抽出来的形象跟那些图是同一张脸；有了形象再点"换一张"才换一张脸
-        faceSalt: same ? (c.anchor.face ?? c.anchor.seed ?? null) : (kept ? (kept.face ?? kept.seed ?? 0) : (first ? 0 : null)),
+        faceSalt: same ? (c.anchor.face ?? c.anchor.seed ?? null) : (first ? 0 : null),
     });
     const { imageUrl, seed } = out || {};
     if (!imageUrl) throw new Error('没有拿到图');
@@ -3984,7 +3982,7 @@ async function handleBatchGenRef(mode = 'fill') {
                     img.className = 'pp-avatar'; img.alt = ''; img.src = url;
                     av.replaceWith(img);
                     const nm = row.querySelector('.pp-name');
-                    nm?.querySelector('.pp-state.pp-old')?.remove();
+                    nm?.querySelector('.pp-state.pp-lost')?.remove();
                     if (nm && !nm.querySelector('.pp-state:not(.pp-net)')) nm.insertAdjacentHTML('beforeend', State.findContact(name)?.anchor?.locked ? '<span class="pp-state pp-ok">形象已定</span>' : '<span class="pp-state pp-try">形象待定</span>');
                 }
             } catch (err) {
@@ -4026,7 +4024,7 @@ async function handleGenRef(name, btn) {
             if (!State.findContact(name)?.anchor?.referenceImage) await genRefCore(name);
         }
         rerender();
-        toastr.success(State.findContact(name)?.anchor?.locked ? `${name} 的形象画好了，照定下来的样子画的，还是定下来的` : `${name} 的形象抽好了，满意就点「就用这张」`);
+        toastr.success(State.findContact(name)?.anchor?.locked ? `${name} 的形象照原样重画好了，还是定下来的` : `${name} 的形象抽好了，满意就点「就用这张」`);
     } catch (err) {
         console.error(err);
         toastr.error(`生成失败: ${err.message || err}`);
@@ -4218,12 +4216,6 @@ ${rawContent}
 function handleLockRef(name) {
     const c = State.findContact(name);
     if (!c?.anchor) return;
-    if (State.lockedElsewhere(c.anchor)) {
-        // 定下来的那张在别的模型下、眼前没有图：这里能做的只有解除（各个模型下定的一起解除，图不动）
-        State.unlockAllRefs([name]);
-        rerender();
-        return toastr.info('解除了，可以重新抽一个样子');
-    }
     State.setRefLocked(c.anchor, !c.anchor.locked);
     State.save();
     rerender();
@@ -4237,11 +4229,11 @@ function listedPeople() {
     const chatId = getContext().chatId || 'default';
     return [...new Set([...listed.filter(c => !c.net), ...s.contacts.filter(c => c.net && c.netChat === chatId)].map(c => c.name))];
 }
-/** 一键解除：列着的人里定下来的形象全部解除（各个模型下定的都算），图不动。 */
+/** 一键解除：列着的人里，现在这个模型下定下来的形象全部解除，图不动；别的模型下定的不动（每个模型各管各的）。 */
 function handleUnlockAllRefs() {
     const names = State.lockedRefNames(listedPeople());
     if (!names.length) return toastr.info('列着的人里没有定下来的形象');
-    if (!confirm(`把 ${names.length} 个人定下来的形象全部解除？\n\n图都留着，只是可以重新抽了（各个模型下定的都一起解除）。`)) return;
+    if (!confirm(`把 ${names.length} 个人定下来的形象全部解除？\n\n图都留着，只是可以重新抽了。只解除现在这个画图模型下的，别的模型下定的不动。`)) return;
     const n = State.unlockAllRefs(names);
     rerender();
     toastr.success(`解除了 ${n} 个人的形象。想换哪个点开她"换一张"，想全换点上面的"全部换一张"`, '', { timeOut: 7000 });
@@ -4763,8 +4755,7 @@ async function handleModelChange(model, { prefs = false } = {}) {
         } catch { /* 老版本画图插件 */ }
     }
     // 形象按模型分开存：换模型后显示的是新模型那一份，之前抽的还留着
-    const kept = changed ? State.carriedRefNames().length : 0;
-    const tail = changed ? `。形象是按模型分开存的：之前抽的没丢，切回去还在${have ? `；这个模型下已有 ${have} 人抽过` : ''}${kept ? `；定下来的 ${kept} 人在这个模型下还没画，她们发的照片照定下来的脸画，到联系人页点"一键抽形象"补上头像` : ''}` : '';
+    const tail = changed ? `。形象按模型各存一套：之前抽的和定没定下来都留着，切回去还是原样${have ? `；这个模型下已有 ${have} 人抽过` : '；这个模型下还没抽过'}` : '';
     if (!prefs) toastr.success(`已切换到 ${model === 'real_auto' ? '真人照片' : `动漫（${model}）`}${tail}${busy}`);
     else if (busy) toastr.info(busy.replace(/^。/, ''));
     rerender();
@@ -5798,8 +5789,6 @@ function rerollPicSlot(picTag) {
 window.smartPhone = {
     getContacts: () => State.load().contacts,
     findContact: (name) => State.findContact(name),
-    // 画她的时候脸按哪个数配（眼前这张形象的；换了模型还没重画的，按别的模型下定下来那张的；都没有是 0）
-    lookSalt: (name) => State.lookSalt(State.findContact(name)?.anchor),
     getCurrentModel: () => State.load().imageGen.currentModel,
     // 换画图模型（跟在设置页里点是同一件事：人设图换成新模型那一套，正在画的停下按新模型重画）
     setCurrentModel: (model, opt) => handleModelChange(model, opt),
