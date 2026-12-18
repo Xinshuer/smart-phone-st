@@ -2307,3 +2307,25 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 }
 #chat .mes_text p.sp-phone-link:hover,
 #chat .mes_text p.sp-phone-link:active { background: rgba(96, 165, 250, 0.26); }
+
+/* 0.21.0 多选条：让她发帖（她把选中的图发出去）跟"我转发到"分开；窄屏上分两行 */
+.phone-sel-actions { flex-wrap: wrap; align-items: center; row-gap: 6px; }
+.phone-sel-action.phone-sel-cmd { background: #2563eb; }
+.phone-sel-action.phone-sel-cmd:hover:not(:disabled) { background: #1d4ed8; }
+.phone-sel-mine { font-size: 11px; color: #6b7280; margin-left: 4px; white-space: nowrap; }
+/* 对话里的图不让浏览器拖起来、不弹系统的图片菜单，长按留给多选 */
+.phone-img-cell, .phone-img-cell .phone-pic { -webkit-user-drag: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.pf-cmd-section-label b { color: #b45309; font-weight: 600; }
+
+/* 0.21.0 联系人页：一键抽形象 */
+.pp-batch { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 10px; padding: 8px 10px; border-radius: 12px; background: rgba(37, 99, 235, 0.07); }
+.pp-batch-start { background: #2563eb; color: #fff; border: none; border-radius: 16px; padding: 8px 14px; font-size: 13px; display: inline-flex; align-items: center; gap: 5px; }
+.pp-batch-note { font-size: 11.5px; color: #64748b; line-height: 1.5; flex: 1; min-width: 150px; }
+.pp-batch-running { background: rgba(234, 179, 8, 0.12); }
+.pp-batch-status { flex: 1; min-width: 0; font-size: 13px; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-batch-stop { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; border-radius: 16px; padding: 7px 16px; font-size: 13px; }
+
+/* 0.21.0 匿名论坛一帖四张：两列排开，竖着的图不裁成小方块 */
+.df-wrap .phone-img-grid-4 { max-width: 100%; gap: 6px; }
+.df-wrap .phone-img-grid-4 .phone-img-cell { aspect-ratio: 3 / 4; border-radius: 8px; }
+.df-wrap .phone-img-grid-4 .phone-img-cell .phone-image-slot { font-size: 12px; text-align: center; padding: 6px; }

@@ -17,19 +17,21 @@ import {
 
 import * as Protocol from './lib/protocol.js';
 import * as Story from './lib/story-link.js';
+import * as PhonePrompt from './lib/phone-prompt.js';
+import * as LiveStyle from './lib/live-style.js';
 import * as State from './lib/state.js';
 import * as WB from './lib/worldbook.js';
 import { generatePicPromptForContext, generatePicPromptViaPhoneApi } from './lib/pic-prompt-gen.js';
 import { testPhoneApi, fetchProviderModels, callPhoneApi } from './lib/phone-api.js';
 import { generateStrangerComments, generateFreshFeed } from './lib/xhs-api.js';
 import { generateFreshPosts, generatePostReplies } from './lib/forum-api.js';
-import { renderMessageList, renderThread, renderMessagesSubTabs, renderContactsTab, bindContactsTab, setOpenPerson, renderGroupThread, renderCreateGroupModal, renderGroupPhotoModeModal, renderGroupPhotoMemberPickModal, isGroupThread } from './lib/apps/messages.js';
+import { renderMessageList, renderThread, renderMessagesSubTabs, renderContactsTab, bindContactsTab, setOpenPerson, setBatchRef, renderGroupThread, renderCreateGroupModal, renderGroupPhotoModeModal, renderGroupPhotoMemberPickModal, isGroupThread } from './lib/apps/messages.js';
 import { renderForum, bindForumHandlers, setForumView as forumSetView, getForumDetailId, BOARDS as FORUM_BOARDS } from './lib/apps/forum.js';
 import { renderMoments, bindMomentsHandlers, setMomentsView as momentsSetView } from './lib/apps/moments.js';
 import { generateContactMoments, generateMomentReplies } from './lib/moments-api.js';
 import { generateFeedReplies } from './lib/feed-reply.js';
 import { renderDarkForum, bindDarkForumHandlers, setDarkView, getDarkDetailId, setDarkMeta, getDarkMeta, USER_SHOTS } from './lib/apps/darkforum.js';
-import { findForumEntry, generateDarkPost, generateDarkUserReplies, generateDarkCommentReplies, buildDarkPicTag } from './lib/darkforum-api.js';
+import { findForumEntry, generateDarkPost, generateDarkUserReplies, generateDarkCommentReplies, buildDarkPicTag, pickShotSet, showFaceTags } from './lib/darkforum-api.js';
 import { renderXHS, bindXHSHandlers, getActiveView as xhsView, getActiveDetailId as xhsDetailId, setView as xhsSetView, TAGS as XHS_TAGS } from './lib/apps/xhs.js';
 import { renderSettings, bindSettingsHandlers, entryToContact, partitionContacts, setShowAllContactsFlag } from './lib/apps/settings.js';
 import { getActiveBookNames } from './lib/worldbook.js';
@@ -66,8 +68,12 @@ let lpTimer = null;
 let lpStartXY = null;
 let lpCellWhileTimer = null;
 let suppressNextClick = false; // set after long-press fires; eats the trailing click that would otherwise undo the selection
-const LP_DELAY_MS = 500;
-const LP_MOVE_CANCEL_PX = 10;
+// 手机浏览器内核认"长按"大约是 400 毫秒，到点会发 contextmenu、有的还会把这次触摸取消掉；
+// 我们自己的计时放在它前面（350 毫秒），再用 lpHandled 记住"这一下已经处理过"，两条路只算一次。
+const LP_DELAY_MS = 350;
+const LP_MOVE_CANCEL_PX = 12;
+let lpHandled = { cell: null, at: 0 };
+function lpJustHandled(cell) { return lpHandled.cell === cell && Date.now() - lpHandled.at < 1500; }
 
 // ─────────────────────────────────────────────────────────────────────────
 // Pending command-character post (Phase D)
@@ -311,6 +317,8 @@ function injectPhoneShell() {
                     <button id="phone-sel-cancel" class="phone-sel-cancel" title="退出多选">${icon('close', 16)}</button>
                     <span id="phone-sel-count" class="phone-sel-count">0 张已选</span>
                     <div class="phone-sel-actions">
+                        <button class="phone-sel-action phone-sel-cmd" data-target="cmdpost" disabled>${icon('share', 15)} 让她发帖</button>
+                        <span class="phone-sel-mine">我转发到</span>
                         <button class="phone-sel-action" data-target="moments" disabled>${icon('share', 15)} 朋友圈</button>
                         <button class="phone-sel-action" data-target="forum" disabled>${icon('share', 15)} 论坛</button>
                         <button class="phone-sel-action" data-target="xhs" disabled>${icon('share', 15)} 小红书</button>
@@ -641,6 +649,11 @@ async function rerender() {
                 };
                 bindPersonDetail(screen);
                 bindContactsTab(screen, bindPersonDetail);
+                // 一键抽形象：开始 / 停
+                screen.querySelector('#pp-batch-ref')?.addEventListener('click', () => handleBatchGenRef());
+                screen.querySelector('#pp-batch-stop')?.addEventListener('click', (e) => {
+                    if (batchRefRun) { batchRefRun.stop = true; e.currentTarget.textContent = '画完这张就停'; e.currentTarget.disabled = true; }
+                });
                 // v0.14.1 / v0.14.2 联系人 tab 「💬 开始聊天」 → 加进 activeChats + 进入会话
                 screen.querySelectorAll('.phone-start-chat').forEach((btn) => {
                     btn.addEventListener('click', () => {
@@ -1087,9 +1100,73 @@ async function onPromptReady(eventData) {
         storyLink: { userName, digest },
     });
 
+    // 0.21.0 手机回合用插件自己的一套提示词（不带写正文的预设）：从酒馆的楼层直接组，
+    // 末尾放"怎么写才像真人"。设置里"手机里的内容用插件自己的提示词"关掉就走下面的老办法。
+    if (s.api?.ownPrompt !== false) {
+        try {
+            const u = lastUserFloor();
+            const req = Story.parsePhoneRequest(u.mes) || { kind: 'sms', target: currentThread || '' };
+            const cast = await phoneCastBlock({ req, activeGroup, forList, userName, chatId: chatId0 });
+            const curGroup = currentThread && isGroupThread(currentThread) ? State.findGroup(currentThread) : null;
+            const built = PhonePrompt.buildPhoneTurnPrompt({
+                floors: ctx0.chat || [], currentIdx: u.idx, request: u.mes,
+                head: LiveStyle.phoneHead({ userName: userName || '他' }),
+                cast, protocol: styleRule,
+                style: LiveStyle.styleForTurn(req.kind, req.platform || '', { count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0 }),
+                currentTid: currentThread || '__global__', currentGroupName: curGroup?.name || '', userName,
+            });
+            eventData.chat.splice(0, eventData.chat.length, ...built.messages);
+            const chars = built.messages.reduce((n, m) => n + String(m.content || '').length, 0);
+            window.__smartPhone_lastOwnPrompt = { at: Date.now(), kind: req.kind, chars, messages: built.messages.length, ...built.stats };
+            if (!eventData.dryRun) console.log(`[smart-phone] 手机回合用自己的提示词（${req.kind}）：${built.messages.length} 条 ${chars} 字；正文 ${built.stats.story} 段、这个对话 ${built.stats.thread} 条、别的对话的记录 ${built.stats.records} 行`);
+            return;
+        } catch (e) {
+            console.error('[smart-phone] 自己的提示词没组成，这一回合照老办法（带预设）发', e);
+        }
+    }
+
     // v0.14.24 单轨化 STEP 2：strip 之后再 push 协议（协议本身免疫被洗）。
     // 协议放 chat 末尾让它成为 AI 看到的最后一段（位置最高权重）。
     eventData.chat.push({ role: 'system', content: styleRule });
+}
+
+// 人物和世界那一段：这个对话里的人的档案、他自己、世界的底子、通讯录里还有谁。
+// 世界的底子要读世界书，按聊天记一份（两分钟内不重读；酒馆算字数时会连着触发好几回）。
+let _worldTextCache = { key: '', at: 0, text: '' };
+async function phoneCastBlock({ req, activeGroup, forList, userName, chatId }) {
+    const ctx = getContext();
+    const fill = (t) => { try { return ctx.substituteParams ? ctx.substituteParams(String(t || '')) : String(t || ''); } catch { return String(t || ''); } };
+    let profiles = [];
+    if (activeGroup?.members?.length) {
+        profiles = activeGroup.members.map(m => ({ name: m.name, text: m.profile, cap: 700 }));
+    } else {
+        const name = (req.kind === 'post' ? req.target : '') || req.target || (currentThread && !isGroupThread(currentThread) ? currentThread : '');
+        if (name) {
+            const c = State.findContact(name);
+            const traits = WB.personTraits(name);
+            const text = [contactText(c) || c?.note || '', traits && !String(contactText(c)).includes(traits.slice(0, 40)) ? `【性格和说话】\n${traits}` : ''].filter(Boolean).join('\n\n');
+            profiles = [{ name, text: fill(text), cap: 4500 }];
+        }
+    }
+    const key = `${chatId}|${WB.getActiveBookNames().join(',')}`;
+    if (_worldTextCache.key !== key || Date.now() - _worldTextCache.at > 120000) {
+        let text = '';
+        try {
+            const entries = await WB.getEffectiveWorldContextEntries(State.getWorldContext());
+            if (entries.length) text = await WB.fetchWorldContextText(entries, { maxCharsPerEntry: 1500 });
+        } catch (e) { console.warn('[smart-phone] 世界的底子没读到', e); }
+        _worldTextCache = { key, at: Date.now(), text };
+    }
+    const ch = ctx.characters?.[ctx.characterId] || {};
+    const card = [ch.description, ch.scenario].filter(Boolean).join('\n');
+    const shown = new Set(profiles.map(p => p.name));
+    return PhonePrompt.buildCastBlock({
+        userName: userName || '他',
+        persona: fill(ctx.powerUserSettings?.persona_description || ''),
+        profiles, world: fill(_worldTextCache.text), card: fill(card),
+        others: (forList || []).filter(c => !shown.has(c.name)).map(c => ({ name: c.name, note: c.title || c.note || '' })),
+        groupName: activeGroup?.name || '',
+    });
 }
 
 // v0.14.30 同 FROM 连续 ≥ 2 条 SMS 的 TIME 单调重排
@@ -2708,14 +2785,22 @@ async function handleDarkSubmit({ nick, title, body, woman, shot, showFace }) {
     const id = `dark_user_${Date.now()}`;
     const now = new Date();
     const s = USER_SHOTS.find(x => x.id === shot) || USER_SHOTS[0];
+    // 一组四张：三张过程中的、一张事后的，姿势都不一样（跟刷到的帖子同一套构图）；露脸的话把挡脸的 tag 拿掉
+    const set = woman && s.set ? pickShotSet(darkPosts(chatId).slice(-2).flatMap(p => p.shots || [])) : null;
     const post = {
         id, kind: 'user', from: 'user', author: myNick,
         title: title || body.slice(0, 20), content: body,
         woman: woman || '', showFace: !!showFace, shot: woman ? s.id : '',
-        photoNote: woman ? `${s.label}${showFace ? '，露着脸' : '，脸挡着'}` : '',
-        pic: woman ? buildDarkPicTag(woman, { tags: showFace ? s.tags : `${s.tags}, ${s.hide}` }, id, { outfit: s.outfit || '平时', nude: !!s.nude, intact: true }) : null,
+        photoNote: !woman ? '' : (set
+            ? `一组四张，同一回拍的，${showFace ? '露着脸' : '脸挡着'}。${set.map((x, i) => `第 ${i + 1} 张：${showFace ? x.zh.replace(/；[^；。]*(挡|遮|捂|埋|盖|画面外|朝着窗外)[^；。]*。$/, '。') : x.zh}`).join('')}`
+            : `${s.label}${showFace ? '，露着脸' : '，脸挡着'}`),
+        pic: woman && !set ? buildDarkPicTag(woman, { tags: showFace ? s.tags : `${s.tags}, ${s.hide}` }, id, { outfit: s.outfit || '平时', nude: !!s.nude, intact: true }) : null,
         replies: [], time: Protocol.nowHHMM(), date: `${now.getMonth() + 1}-${now.getDate()}`, likes: 0,
     };
+    if (set) {
+        post.shots = set.map(x => x.id);
+        post.images = set.map((x, i) => buildDarkPicTag(woman, { tags: showFace ? showFaceTags(x.tags) : x.tags }, `${id}_${i + 1}`));
+    }
     darkPosts(chatId).push(post);
     State.save();
     setDarkView('detail', id);
@@ -2958,6 +3043,88 @@ function refImageInUse(url) {
     return (State.load().contacts || []).some(c => hit(c.anchor) || Object.values(c.cards || {}).some(v => hit(v?.anchor)));
 }
 
+/** 给一个人抽一张形象并记下来（不动界面）。返回图片地址。 */
+async function genRefCore(name) {
+    const c = State.findContact(name);
+    if (!c) throw new Error('通讯录里没有 ' + name);
+    const { imageUrl, seed } = await window.smartImageGen.generateReferenceImage({
+        characterName: name,
+        anchorPrompt: c.anchor?.prompt || '',
+        anchorSdPrompt: c.anchor?.sdPrompt || '',
+        existingSeed: c.anchor?.locked ? c.anchor.seed : null,
+    });
+    if (!imageUrl) throw new Error('没有拿到图');
+    if (!c.anchor) c.anchor = {};
+    // v0.14.95 人设图按模型各存一套：记到当前模型名下
+    const model = State.load().imageGen.currentModel;
+    const replaced = c.anchor.refs?.[model]?.image || c.anchor.referenceImage || '';
+    State.setRefImage(c.anchor, model, imageUrl, seed);
+    State.save();
+    // 被顶掉的那张从电脑上删掉（别处还在用同一张的不删）
+    if (replaced && replaced !== imageUrl && !refImageInUse(replaced)) window.smartImageGen.deleteRefImage?.(replaced);
+    return imageUrl;
+}
+
+// ── 一键抽形象：联系人页上列着的、还没有形象的人，一个接一个画 ──
+let batchRefRun = null;   // { running, done, total, current, failed, stop }
+function contactsPageShowing() {
+    return currentApp === 'messages' && !currentThread && !!phoneRoot?.querySelector('.pp-list');
+}
+function paintBatchRefBar() {
+    setBatchRef(batchRefRun?.running ? batchRefRun : null);
+    const el = phoneRoot?.querySelector('#pp-batch-status');
+    if (el && batchRefRun?.running) {
+        el.textContent = `正在抽 ${batchRefRun.done + 1} / ${batchRefRun.total}：${batchRefRun.current}${batchRefRun.failed ? `（${batchRefRun.failed} 个没画出来）` : ''}`;
+    }
+}
+async function handleBatchGenRef() {
+    if (batchRefRun?.running) return;
+    if (!window.smartImageGen?.generateReferenceImage) return toastr.warning('请先安装并启用 smart-image-gen 扩展');
+    const s = State.load();
+    const listed = s.worldbook?.showAllContacts ? s.contacts : partitionContacts(s.contacts, getActiveBookNames()).visible;
+    const names = listed.filter((c) => !c.anchor?.referenceImage && !c.anchor?.locked).map((c) => c.name);
+    if (!names.length) return toastr.info('列着的人都有形象了');
+    const model0 = s.imageGen.currentModel;
+    batchRefRun = { running: true, done: 0, total: names.length, current: names[0], failed: 0, stop: false };
+    setBatchRef(batchRefRun);
+    rerender();
+    let failedInRow = 0, ok = 0, why = '';
+    for (const name of names) {
+        if (batchRefRun.stop) { why = '已停下'; break; }
+        if (State.load().imageGen.currentModel !== model0) { why = '画图模型中途换了，先停下'; break; }
+        batchRefRun.current = name;
+        paintBatchRefBar();
+        const c = State.findContact(name);
+        if (c && !c.anchor?.referenceImage && !c.anchor?.locked) {      // 这期间用户自己抽过的跳过
+            try {
+                const url = await genRefCore(name);
+                ok++; failedInRow = 0;
+                // 只改这一行的头像和那一小块状态，不重画整页（用户可能正在往下翻）
+                const row = phoneRoot?.querySelector(`.pp-row[data-name="${CSS.escape(name)}"]`);
+                const av = row?.querySelector('.pp-head .pp-avatar');
+                if (av) {
+                    const img = document.createElement('img');
+                    img.className = 'pp-avatar'; img.alt = ''; img.src = url;
+                    av.replaceWith(img);
+                    const nm = row.querySelector('.pp-name');
+                    if (nm && !nm.querySelector('.pp-state')) nm.insertAdjacentHTML('beforeend', '<span class="pp-state pp-try">形象待定</span>');
+                }
+            } catch (err) {
+                console.error('[smart-phone] 一键抽形象：', name, err);
+                batchRefRun.failed++; failedInRow++;
+                if (failedInRow >= 3) { why = `连着 3 个没画出来（${String(err.message || err).slice(0, 80)}），先停下，看看电脑上的画图服务开着没有`; break; }
+            }
+        }
+        batchRefRun.done++;
+    }
+    const failed = batchRefRun.failed;
+    batchRefRun = null;
+    setBatchRef(null);
+    if (contactsPageShowing()) rerender();
+    const msg = `抽好 ${ok} 人${failed ? `，${failed} 人没画出来` : ''}${why ? '；' + why : ''}`;
+    (why && !/已停下/.test(why) ? toastr.warning : toastr.success)(msg, '一键抽形象', { timeOut: 8000 });
+}
+
 async function handleGenRef(name, btn) {
     const c = State.findContact(name);
     if (!c) return;
@@ -2969,21 +3136,8 @@ async function handleGenRef(name, btn) {
     if (btn) { btn.textContent = '正在画…'; btn.disabled = true; }
 
     try {
-        const { imageUrl, seed } = await window.smartImageGen.generateReferenceImage({
-            characterName: name,
-            anchorPrompt: c.anchor?.prompt || '',
-            anchorSdPrompt: c.anchor?.sdPrompt || '',
-            existingSeed: c.anchor?.locked ? c.anchor.seed : null,
-        });
-        if (!c.anchor) c.anchor = {};
-        // v0.14.95 人设图按模型各存一套：记到当前模型名下
-        const model = State.load().imageGen.currentModel;
-        const replaced = c.anchor.refs?.[model]?.image || c.anchor.referenceImage || '';
-        State.setRefImage(c.anchor, model, imageUrl, seed);
-        State.save();
+        await genRefCore(name);
         rerender();
-        // 被顶掉的那张从电脑上删掉（别处还在用同一张的不删）
-        if (replaced && replaced !== imageUrl && !refImageInUse(replaced)) window.smartImageGen.deleteRefImage?.(replaced);
         toastr.success(`${name} 的形象抽好了，满意就点「就用这张」`);
     } catch (err) {
         console.error(err);
@@ -3876,11 +4030,14 @@ function getCurrentChatImageUrls() {
     const ctx = getContext();
     const cs = State.getChatState(ctx.chatId || 'default');
     const msgs = cs.threads?.[currentThread] || [];
+    const chatId = ctx.chatId || 'default';
     const out = [];
     for (const m of msgs) {
         if (!m.pic) continue;
-        const cached = picUrlCache.get(m.pic);
-        if (typeof cached === 'string') out.push(cached);
+        // 先看这次打开后画过/显示过的，再看存下来的（重开应用以后内存里是空的，原来这时选图框里一张都没有）
+        let url = picUrlCache.get(m.pic);
+        if (typeof url !== 'string') url = State.getPicUrl(chatId, m.pic) || null;
+        if (typeof url === 'string' && url && !out.includes(url)) out.push(url);
     }
     return out;
 }
@@ -3891,6 +4048,14 @@ function exitSelectionMode() {
     selectedImageUrls.clear();
     // Strip .selected from all cells
     if (phoneRoot) phoneRoot.querySelectorAll('.phone-img-cell.selected').forEach((c) => c.classList.remove('selected'));
+    updateSelectionToolbar();
+}
+
+/** 只选中（已经选中的不动）。长按用这个：手机上一次长按可能进来两回。 */
+function selectCell(url, cell) {
+    if (!url) return;
+    if (!selectedImageUrls.has(url)) selectedImageUrls.add(url);
+    if (cell) cell.classList.add('selected');
     updateSelectionToolbar();
 }
 
@@ -3950,9 +4115,10 @@ function bindGlobalEventDelegation() {
         if (lpTimer) clearTimeout(lpTimer);
         lpTimer = setTimeout(() => {
             const url = getImageUrlFromCell(lpCellWhileTimer);
-            if (url) {
+            if (url && !lpJustHandled(lpCellWhileTimer)) {
+                lpHandled = { cell: lpCellWhileTimer, at: Date.now() };
                 if (!selectionMode) enterSelectionMode();
-                toggleSelection(url, lpCellWhileTimer);
+                selectCell(url, lpCellWhileTimer);      // 长按只选中，不会把已经选中的取消掉
                 suppressNextClick = true; // eat trailing click on touchend to avoid double-toggle
                 // Haptic confirmation — Android Chrome supports navigator.vibrate
                 try { navigator.vibrate && navigator.vibrate(50); } catch {}
@@ -3994,8 +4160,13 @@ function bindGlobalEventDelegation() {
         e.preventDefault();
         const url = getImageUrlFromCell(cell);
         if (!url) return;
+        // 手机上长按：计时那条路已经选过这一张，这里不再切一次；计时还没到就由这里选，并把计时停掉
+        if (lpJustHandled(cell)) return;
+        endLongPress();
+        lpHandled = { cell, at: Date.now() };
         if (!selectionMode) enterSelectionMode();
-        toggleSelection(url, cell);
+        if (IS_TOUCH_DEVICE) { selectCell(url, cell); suppressNextClick = true; setTimeout(() => { suppressNextClick = false; }, 800); }
+        else toggleSelection(url, cell);
     });
 
     // Click delegation: short tap ALWAYS opens lightbox (universal mobile expectation).
@@ -4036,6 +4207,16 @@ function bindGlobalEventDelegation() {
         }
         // Reroll button has its own handler in rerender (with stopPropagation); skip here.
         if (e.target.closest && e.target.closest('.phone-img-reroll-btn')) return;
+        // 多选开着的时候，点对话里的图就是选中 / 取消（多选条一直在屏幕底下，点 ✕ 退出）；
+        // 不在多选里，点图照旧看大图。
+        if (selectionMode) {
+            const selCell = e.target.closest && e.target.closest('.phone-img-cell');
+            if (selCell && isInChatScope(selCell)) {
+                const selUrl = getImageUrlFromCell(selCell);
+                if (selUrl) { e.preventDefault(); toggleSelection(selUrl, selCell); }
+                return;
+            }
+        }
         let img = e.target.closest && e.target.closest('img.phone-pic');
         if (!img) {
             const slot = e.target.closest && e.target.closest('.phone-image-slot');
@@ -4053,8 +4234,15 @@ function bindGlobalEventDelegation() {
     phoneRoot.querySelectorAll('.phone-sel-action').forEach((btn) => {
         btn.addEventListener('click', () => {
             if (selectedImageUrls.size === 0) return;
-            const target = btn.dataset.target; // 'moments' / 'forum' / 'xhs'
+            const target = btn.dataset.target; // 'cmdpost' / 'moments' / 'forum' / 'xhs'
             const urls = [...selectedImageUrls];
+            if (target === 'cmdpost') {
+                // 让她把选中的这几张发出去：进"命令她发帖"，图已经勾好
+                const who = selectionScopeThread || currentThread;
+                exitSelectionMode();
+                if (who) openCommandPostModal(who, urls);
+                return;
+            }
             openForwardModal(target, urls);
         });
     });
@@ -4197,11 +4385,19 @@ function openForwardModal(target, initialImageUrls) {
 // User picks platform + selects images from current chat + types instruction.
 // Sends OOC to ST AI; pending state set for splice on AI response.
 // ─────────────────────────────────────────────────────────────────────────
-function openCommandPostModal(targetName) {
+function openCommandPostModal(targetName, preselected = []) {
     if (document.getElementById('phone-cmdpost-modal')) return;
 
     const allChatImages = getCurrentChatImageUrls();
+    // 带进来的是图片元素上的完整地址，存着的可能是相对地址：按完整地址对，免得同一张图出现两回
+    const absUrl = (u) => { try { return new URL(u, location.href).href; } catch { return String(u || ''); } };
     let pickedImages = new Set(); // local selection state for this modal
+    for (const u of preselected) {
+        if (!u) continue;
+        const same = allChatImages.find(x => absUrl(x) === absUrl(u));
+        if (same) pickedImages.add(same);
+        else { allChatImages.push(u); pickedImages.add(u); }
+    }
     let selectedPlatform = '朋友圈';
 
     const modal = document.createElement('div');
@@ -4253,7 +4449,7 @@ function openCommandPostModal(targetName) {
                     <button type="button" class="pf-chip" data-platform="论坛">论坛</button>
                     <button type="button" class="pf-chip" data-platform="小红书">小红书</button>
                 </div>
-                <div class="pf-cmd-section-label">附图（点选这个对话里已有的图；不选的话她自己拍一张）</div>
+                <div class="pf-cmd-section-label">附图：点一下勾上她发过的图，她就发这几张；<b>一张都不勾，她会新拍一张</b></div>
                 <div id="pf-cmd-image-area">${imagePickerHTML()}</div>
                 <div class="pf-cmd-section-label">指令</div>
                 <textarea id="pf-cmd-instruction" class="pf-textarea" rows="4" maxlength="500"
