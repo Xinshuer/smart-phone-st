@@ -3225,9 +3225,11 @@ async function handleDmPoster(platform, postId, btn) {
             } catch { /* 没有世界书 */ }
         }
         const taken = (State.load().contacts || []).map(c => c.name);
+        // 卡里对新出场的女人有规定的（NPC生成 条目）：网友的岁数、身高、身材照它来
+        const npcRule = await WB.getNpcBodyRule(ctx?.name1 || '他');
         const nf = await Social.generateNetFriend({
             post: { title: post.title || '', content: post.content || post.body || '', author: nick, gender: post.gender || '' },
-            platform, userName: ctx?.name1 || '他', world, taken,
+            platform, userName: ctx?.name1 || '他', world, taken, npcRule,
         });
         if (!nf) { toastr.warning('没点开 TA 的主页（看看手机 API 设置，或者再点一次）'); return; }
         if (taken.includes(nf.name)) nf.name = `${nf.name}${nf.gender === '男' ? '哥' : '儿'}`;
