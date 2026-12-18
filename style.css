@@ -2389,3 +2389,44 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 }
 .phone-pic-missing-small { min-height: 0; padding: 4px; font-size: 11px; border-radius: 6px; cursor: default; }
 .df-wrap .phone-pic-missing { color: #fcd34d; background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.4); }
+
+/* ══ 0.22.4：加好友 ══ */
+.sp-friend-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: #15803d; background: #dcfce7; border-radius: 10px; padding: 2px 8px; margin-right: 6px; }
+.wc-divider.wc-notice { background: transparent; color: #94a3b8; font-size: 12px; }
+.pp-batch-again { background: rgba(100, 116, 139, 0.08); }
+/* 文字气泡上的"转发"小按钮（在编辑按钮左边），点一下气泡才出来 */
+.bubble-fwd-btn { position: absolute; bottom: 4px; right: 38px; background: rgba(0, 0, 0, 0.7); color: #fff; border: none; border-radius: 50%; width: 28px; height: 28px; padding: 0; cursor: pointer; display: none; align-items: center; justify-content: center; }
+.phone-bubble.bubble-active .bubble-fwd-btn { display: flex; }
+.phone-bubble.bubble-editing .bubble-fwd-btn { display: none; }
+.phone-bubble.bubble-active { padding-right: 74px; }
+@media (max-width: 768px) {
+    .bubble-fwd-btn { width: 32px; height: 32px; bottom: 6px; right: 46px; }
+    .phone-bubble.bubble-active { padding-right: 86px; }
+}
+/* 联系人之间转发的聊天记录 */
+.sp-relay-imgs { display: flex; flex-wrap: wrap; gap: 4px; }
+.sp-relay-cell { width: 150px; max-width: 100%; border-radius: 8px; overflow: hidden; }
+.sp-relay-imgs.multi .sp-relay-cell { width: 96px; }
+.sp-relay-cell .phone-pic { width: 100%; height: auto; display: block; border-radius: 8px; }
+.sp-relay-card { background: #fff; color: #1f2937; border-radius: 8px; padding: 8px 10px; min-width: 180px; max-width: 240px; text-align: left; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.sp-relay-imgs + .sp-relay-card { margin-top: 6px; }
+.sp-relay-head { font-size: 13px; font-weight: 600; padding-bottom: 5px; margin-bottom: 5px; border-bottom: 1px solid #eef0f3; }
+.sp-relay-line { font-size: 12.5px; line-height: 1.5; color: #4b5563; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sp-relay-line b { color: #1f2937; font-weight: 600; }
+.sp-relay-more { margin-top: 4px; font-size: 11px; color: #9ca3af; }
+.sp-relay-from { margin-top: 5px; font-size: 11px; opacity: 0.6; display: flex; align-items: center; gap: 3px; }
+.phone-sel-action.phone-sel-relay:not(:disabled) { background: #2563eb; }
+/* 聊天里转发的帖子卡片 */
+.sp-fwd-say { margin-bottom: 6px; }
+.sp-fwd-card { background: #fff; color: #1f2937; border-radius: 8px; padding: 9px 10px 6px; min-width: 190px; max-width: 240px; cursor: pointer; text-align: left; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.sp-fwd-card:active { background: #f1f5f9; }
+.sp-fwd-main { display: flex; gap: 8px; align-items: flex-start; }
+.sp-fwd-text { flex: 1; min-width: 0; }
+.sp-fwd-title { font-size: 14px; line-height: 1.35; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sp-fwd-snippet { margin-top: 3px; font-size: 12px; line-height: 1.4; color: #6b7280; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sp-fwd-thumb { position: relative; flex: 0 0 48px; width: 48px; height: 48px; border-radius: 4px; overflow: hidden; background: #e5e7eb; color: #9ca3af; display: flex; align-items: center; justify-content: center; }
+.sp-fwd-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.sp-fwd-thumb small { position: absolute; right: 2px; bottom: 2px; font-size: 9px; line-height: 1; padding: 2px 3px; border-radius: 3px; background: rgba(0, 0, 0, 0.55); color: #fff; }
+.sp-fwd-foot { margin-top: 7px; padding-top: 5px; border-top: 1px solid #eef0f3; font-size: 11px; color: #9ca3af; display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phone-sel-action.phone-sel-dark:not(:disabled) { background: #1f2937; }
+.pp-batch-reroll { background: #fff; color: #1d4ed8; border: 1px solid #93c5fd; border-radius: 16px; padding: 7px 14px; font-size: 13px; display: inline-flex; align-items: center; gap: 5px; }
