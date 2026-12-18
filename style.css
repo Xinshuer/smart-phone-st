@@ -2290,3 +2290,20 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .pp-big-old { opacity: 0.72; }
 .pp-big-tag { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 3px 6px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); color: #fff; font-size: 11px; line-height: 1.4; text-align: center; }
 .pp-old { color: #475569; background: #e2e8f0; }
+
+/* 0.19.0 聊天页里的手机楼层、正文里的〔📱 …〕行：做成能点的一条，点一下打开手机里那个对话 */
+#chat .mes_text p.sp-phone-link {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 6px 0;
+    padding: 8px 14px;
+    border-radius: 14px;
+    background: rgba(96, 165, 250, 0.14);
+    border: 1px solid rgba(96, 165, 250, 0.38);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.15s;
+}
+#chat .mes_text p.sp-phone-link:hover,
+#chat .mes_text p.sp-phone-link:active { background: rgba(96, 165, 250, 0.26); }

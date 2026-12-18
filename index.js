@@ -16,6 +16,7 @@ import {
 } from '../../../../script.js';
 
 import * as Protocol from './lib/protocol.js';
+import * as Story from './lib/story-link.js';
 import * as State from './lib/state.js';
 import * as WB from './lib/worldbook.js';
 import { generatePicPromptForContext, generatePicPromptViaPhoneApi } from './lib/pic-prompt-gen.js';
@@ -85,6 +86,7 @@ $(async function () {
     injectMenuButton();
     injectPhoneShell();
     bindEvents();
+    initChatPhoneLinks();
     if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', fixMobileShellPos);
     }
@@ -199,6 +201,91 @@ function makeButtonDraggable(btn) {
     document.addEventListener('touchcancel', end);
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+// 0.19.0 聊天页 ↔ 手机 互相直达
+// 手机屏幕小，手机界面占满屏，聊天页和手机不能同时看。两边来回切要少点几下：
+//   · 聊天页里的手机楼层、正文里的〔📱 …〕行做成能点的一条，点一下直接打开手机里那个对话；
+//   · 正文回合有人发来消息：悬浮按钮上显示几条没看的，提示条点一下也直接进那个对话。
+// ─────────────────────────────────────────────────────────────────────────
+
+let _unreadStory = 0;
+
+function syncUnreadBadge() {
+    const btn = document.getElementById('smart-phone-float-btn');
+    if (!btn) return;
+    let badge = btn.querySelector('.sp-unread-badge');
+    if (!_unreadStory) { badge?.remove(); return; }
+    if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'sp-unread-badge';
+        badge.setAttribute('style', 'position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;background:#ef4444;color:#fff;font-size:12px;font-weight:600;line-height:20px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35);pointer-events:none;');
+        btn.appendChild(badge);
+    }
+    badge.textContent = _unreadStory > 99 ? '99+' : String(_unreadStory);
+}
+
+/** 打开手机，直接到某个对话（联系人名 / 群名 / 对话 id）或某个板块。 */
+function openPhoneAt({ contact = '', group = '', tid = '', app = '' } = {}) {
+    if (!phoneRoot) return;
+    const chatId = getContext().chatId || 'default';
+    let thread = null;
+    if (!app) {
+        if (tid && tid !== '__global__') thread = tid;
+        else if (group) thread = State.getActiveGroups().find(g => g.name === group)?.id || null;
+        else if (contact) thread = contact;
+        if (thread && isGroupThread(thread) && !State.findGroup(thread)) thread = null;     // 群已经删了
+        if (thread && !isGroupThread(thread)) State.activateChatThread(chatId, thread);
+    }
+    currentApp = app || 'messages';
+    currentMessagesSubTab = 'chats';
+    if (selectionMode) exitSelectionMode();
+    currentThread = thread;
+    if (phoneRoot.classList.contains('smart-phone-hidden')) togglePhone();
+    rerender();
+}
+
+/** 给聊天页里的手机行加上"能点"的样子。楼层重画以后样式会丢，所以聊天页一有变动就补一遍。 */
+function decorateChatPhoneLinks() {
+    const chat = getContext().chat || [];
+    for (const el of document.querySelectorAll('#chat .mes')) {
+        const f = chat[Number(el.getAttribute('mesid'))];
+        const textEl = el.querySelector('.mes_text');
+        if (!f || !textEl || textEl.querySelector('textarea')) continue;
+        const phoneFloor = f.is_user ? Story.isPhoneRequest(f.mes) : (!!f.extra?.smartPhoneOriginal && Story.isPhoneStub(f.mes));
+        if (!phoneFloor && !f.extra?.smartPhoneStory) continue;
+        for (const pEl of textEl.querySelectorAll('p')) {
+            const t = pEl.textContent.trim();
+            const hit = phoneFloor ? t.startsWith('📱') : t.startsWith('〔📱');
+            if (hit && !pEl.classList.contains('sp-phone-link')) {
+                pEl.classList.add('sp-phone-link');
+                pEl.title = '点一下打开手机里这个对话';
+            }
+        }
+    }
+}
+
+function initChatPhoneLinks() {
+    const chatEl = document.getElementById('chat');
+    if (!chatEl) return;
+    let timer = null;
+    new MutationObserver(() => {
+        if (timer) return;
+        timer = setTimeout(() => { timer = null; try { decorateChatPhoneLinks(); } catch (e) { console.warn('[smart-phone] 聊天页手机行', e); } }, 250);
+    }).observe(chatEl, { childList: true, subtree: true });
+    chatEl.addEventListener('click', (e) => {
+        const line = e.target.closest?.('.sp-phone-link');
+        if (!line || e.target.closest('a, button, textarea, input, img')) return;
+        if (!State.load().enabled) return;
+        const mesEl = line.closest('.mes');
+        const f = (getContext().chat || [])[Number(mesEl?.getAttribute('mesid'))];
+        const target = Story.phoneLineTarget(line.textContent) || {};
+        // 她回的那一楼记着是哪个对话（群记的是 id，比按名字找准）
+        if (f && !f.is_user && f.extra?.smartPhoneThread && !target.app && !f.extra?.smartPhoneStory) target.tid = f.extra.smartPhoneThread;
+        openPhoneAt(target);
+    });
+    decorateChatPhoneLinks();
+}
+
 function injectMenuButton() {
     if ($('#smart-phone-menu-btn').length) return;
     $('#extensionsMenu').append(`
@@ -248,6 +335,7 @@ function injectPhoneShell() {
         currentApp = e.currentTarget.dataset.app;
         // Tab change clears selection mode (selection is scoped to a chat thread)
         if (selectionMode) exitSelectionMode();
+        navLeaveThread();
         currentThread = null;
         currentMessagesSubTab = 'chats';
         xhsSetView('feed');
@@ -255,7 +343,7 @@ function injectPhoneShell() {
         momentsSetView('feed');
         rerender();
     });
-    $('.smart-phone-close').on('click', () => { phoneRoot.classList.add('smart-phone-hidden'); document.body.classList.remove('smart-phone-open'); syncFloatVisible(); });
+    $('.smart-phone-close').on('click', closePhone);
 
     makeFrameDraggable(phoneRoot.querySelector('.smart-phone-frame'), phoneRoot);
 
@@ -274,7 +362,7 @@ function updateStatusBar() {
 // position:fixed shell with bottom:Xpx becomes zero-height on mobile.
 // Override via JS using window.visualViewport for correct dimensions.
 function fixMobileShellPos() {
-    if (!IS_TOUCH_DEVICE || !phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) return;
+    if (!(IS_TOUCH_DEVICE || window.innerWidth <= 768) || !phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) return;
     const m = 8;
     const vw = window.visualViewport ? window.visualViewport.width  : window.innerWidth;
     const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
@@ -303,17 +391,72 @@ function avoidFloatOverlap() {
     btn.style.setProperty('right', 'auto', 'important');
 }
 
+// ── 0.19.0 手机上用系统的返回（手势 / 返回键）──
+// 手机界面占满屏，回聊天页原来只能点右上角的 ✕。现在打开手机时往浏览记录里放一格，
+// 系统的返回就是"从手机界面退回去"：在对话里（从列表点进去的）先回列表，再返回一次收起手机；
+// 从聊天页点手机行直接进的对话，返回一次就回聊天页。只在触屏设备上做。
+const NAV_KEY = 'spPhone';
+const navLevel = () => { try { return history.state?.[NAV_KEY] || ''; } catch { return ''; } };
+function navPush(level) {
+    if (!IS_TOUCH_DEVICE) return;
+    try { history.pushState({ ...(history.state || {}), [NAV_KEY]: level }, ''); } catch {}
+}
+/** 不是用返回退出来的（点了 ✕、点了悬浮按钮）：把放进去的那几格退掉。 */
+function navUnwind() {
+    if (!IS_TOUCH_DEVICE) return;
+    const lv = navLevel();
+    try { if (lv === 'thread') history.go(-2); else if (lv === 'open') history.back(); } catch {}
+}
+/** 从对话回列表（左上角的返回、切板块时用）：是从列表点进来的就退一格。 */
+function navLeaveThread() {
+    if (IS_TOUCH_DEVICE && navLevel() === 'thread') { try { history.back(); } catch {} }
+}
+window.addEventListener('popstate', () => {
+    if (!IS_TOUCH_DEVICE || !phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) return;
+    const lv = navLevel();
+    if (lv === 'thread') return;
+    if (lv === 'open') {
+        if (currentThread) { currentThread = null; if (selectionMode) exitSelectionMode(); rerender(); }
+        return;
+    }
+    hidePhone();
+});
+
+// 手机上的酒馆应用（TauriTavern）里，系统的返回不走浏览记录：应用直接替用户点一下"关闭聊天"
+// （12-17 在真机上记下来的：按返回键，页面上出现一次不是用户手点的 #option_close_chat 点击，聊天被关掉；再按一次退出应用）。
+// 手机界面开着时把这一下接过来当"返回"用，聊天不关。用户自己从菜单点"关闭聊天"是真点击（isTrusted），不受影响。
+document.addEventListener('click', (e) => {
+    if (e.isTrusted || !IS_TOUCH_DEVICE) return;
+    if (!e.target?.closest?.('#option_close_chat')) return;
+    if (!phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (navLevel() === 'thread') { try { history.back(); } catch {} } else closePhone();
+}, true);
+
+function hidePhone() {
+    phoneRoot.classList.add('smart-phone-hidden');
+    document.body.classList.remove('smart-phone-open');
+    syncFloatVisible();
+}
+
+function closePhone() {
+    if (!phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) return;
+    hidePhone();
+    navUnwind();
+}
+
 function togglePhone() {
     if (!phoneRoot) return;
-    phoneRoot.classList.toggle('smart-phone-hidden');
+    if (!phoneRoot.classList.contains('smart-phone-hidden')) { closePhone(); return; }
+    phoneRoot.classList.remove('smart-phone-hidden');
     // 手机上壳子占满屏，打开时把悬浮按钮收起来（样式里按这个 class 藏），免得盖住内容
-    document.body.classList.toggle('smart-phone-open', !phoneRoot.classList.contains('smart-phone-hidden'));
+    document.body.classList.add('smart-phone-open');
     syncFloatVisible();
-    if (!phoneRoot.classList.contains('smart-phone-hidden')) {
-        fixMobileShellPos();
-        setTimeout(fixMobileShellPos, 200);
-        avoidFloatOverlap();
-    }
+    navPush('open');
+    fixMobileShellPos();
+    setTimeout(fixMobileShellPos, 200);
+    avoidFloatOverlap();
 }
 
 function makeFrameDraggable(handle, target) {
@@ -380,6 +523,8 @@ async function rerender() {
     });
     // 外框记下现在是哪个板块：样式按板块换（帖子类的页面铺满、匿名论坛整台手机变深色）
     phoneRoot.querySelector('.smart-phone-frame')?.setAttribute('data-app', currentApp);
+    // 手机开着就算看过了：悬浮按钮上"几条没看"清零
+    if (_unreadStory && !phoneRoot.classList.contains('smart-phone-hidden')) { _unreadStory = 0; syncUnreadBadge(); }
 
     let html = '';
     switch (currentApp) {
@@ -430,6 +575,7 @@ async function rerender() {
                         currentThread = row.dataset.threadType === 'group'
                             ? row.dataset.threadId
                             : row.dataset.thread;
+                        if (navLevel() === 'open') navPush('thread');
                         if (selectionMode) exitSelectionMode();
                         // v0.14.84 不再这里清 pendingPostCommand —
                         // 导航期间 AI 可能还没返回命令发帖响应，清掉会丢评论路由
@@ -539,6 +685,7 @@ async function rerender() {
             }
         } else {
             screen.querySelector('[data-back]')?.addEventListener('click', () => {
+                navLeaveThread();
                 currentThread = null;
                 if (selectionMode) exitSelectionMode();
                 // v0.14.84 不清 pendingPostCommand（user 退出私聊后 AI 可能还没返回命令响应）
@@ -688,6 +835,7 @@ function bindEvents() {
         currentThread = null;
         if (selectionMode) exitSelectionMode();
         pendingPostCommand = null;
+        _unreadStory = 0; syncUnreadBadge();
         xhsSetView('feed'); forumSetView('feed'); momentsSetView('feed');
         rerender();
         autoLinkAndRefresh();      // 换了卡、换了聊天：重新读这张卡的世界书
@@ -695,24 +843,37 @@ function bindEvents() {
 }
 
 const PHONE_BOOKEND_RE = /===\s*user\s*(?:消息|指令|场景)\s*===\s*([\s\S]*?)\s*===\s*完\s*===/;
-const PHONE_OOC_RE = /实时手机指令|实时群聊生图指令|===\s*user\s*(?:消息|指令|场景)\s*===/;
+const PHONE_OOC_RE = Story.PHONE_OOC_RE;
+
+/**
+ * 0.19.0 这一回合是手机回合还是正文回合：看酒馆里离末尾最近的那一楼用户消息。
+ * 从手机界面发出去的（带手机指令）是手机回合，只出手机消息；在酒馆输入框里打的是正文回合，照预设写正文。
+ * 重新生成、滑动换一条时最后一楼还是那句用户消息，判断不变。
+ * @param {number} [before] 只看这一楼之前的（收到回复时传回复那一楼的下标）
+ */
+function lastUserFloor(before) {
+    const floors = getContext().chat || [];
+    for (let i = (before ?? floors.length) - 1; i >= 0; i--) {
+        if (floors[i]?.is_user && !floors[i].is_system) return { idx: i, mes: String(floors[i].mes || '') };
+    }
+    return { idx: -1, mes: '' };
+}
+function isPhoneTurn(before) {
+    return Story.isPhoneRequest(lastUserFloor(before).mes);
+}
 
 /**
  * 这一回合用户发的那条消息在 prompt 里的下标。
- * 这回合是从手机里发的（酒馆最后一楼用户消息带手机指令的标记）：取最后一条带标记的 user 消息；
- * 不是：取最后一条 user 消息。找不到返回 -1。
+ * 手机回合：取最后一条带手机指令的 user 消息；正文回合：取内容里带着用户那句原话的 user 消息
+ * （预设会在用户那句后面再放好几条 user 角色的说明，不能直接取最后一条）。找不到返回 -1。
  */
 function currentUserIdx(promptChat) {
-    const floors = getContext().chat || [];
-    let phoneTurn = false;
-    for (let i = floors.length - 1; i >= 0 && i >= floors.length - 2; i--) {
-        if (floors[i]?.is_user) { phoneTurn = PHONE_OOC_RE.test(String(floors[i].mes || '')); break; }
-    }
+    const u = lastUserFloor();
+    if (!Story.isPhoneRequest(u.mes)) return Story.findUserTurnIdx(promptChat, u.mes);
     let last = -1;
     for (let i = promptChat.length - 1; i >= 0; i--) {
         if (promptChat[i]?.role !== 'user') continue;
         if (last < 0) last = i;
-        if (!phoneTurn) return last;
         if (typeof promptChat[i].content === 'string' && PHONE_OOC_RE.test(promptChat[i].content)) return i;
     }
     return last;
@@ -749,124 +910,66 @@ async function onPromptReady(eventData) {
     // 路径），跳过 strip + 协议 push。否则 AI 会把 NPC 评论请求当成手机指令，输出 PHONE 块
     // 而不是我们需要的 JSON 数组，导致朋友圈/论坛/小红书 NPC 评论生成失败。
     if (window.__smartPhoneInternalQuietCall) return;
+    if (!Array.isArray(eventData.chat)) return;
+
+    const ctx0 = getContext();
+    const userName = ctx0.name1 || '';
+    const chatId0 = ctx0.chatId || 'default';
+    // 名单只列这张卡的人（原来把所有卡的联系人都列进去）；人多时只列名字
+    const listed = s.worldbook?.showAllContacts ? s.contacts : partitionContacts(s.contacts, getActiveBookNames()).visible;
+    const forList = listed.length ? listed : s.contacts;
+    const digest = Story.feedDigest(State.getChatState(chatId0), forList.map(c => c.name), userName);
+
+    // 0.19.0 按回合分。正文回合（在酒馆输入框里打的）：预设原样不动，不加手机协议；
+    // 手机楼层写成"手机记录"给 AI 看，再在用户那句前面放一小段说明（有人发消息时怎么附手机块）。
+    // 不是这一回合的正式生成（别的扩展在后台调的 quiet；卡里的脚本自己发的请求，比如"补记要"）：
+    // 只把手机楼层改成记录，不放说明、不加手机协议。认法：酒馆开始一次生成时会先发"开始生成"，
+    // 脚本自己发的请求没有这一步；正式生成的提示词里还带着聊天记录（有 assistant 消息）。
+    const hasHistory = eventData.chat.some(m => m?.role === 'assistant') || (ctx0.chat || []).length <= 1;
+    const isMain = hasHistory && (eventData.dryRun || _mainGenPending);
+    if (isMain && !eventData.dryRun) _mainGenPending = false;
+    const quietByOthers = !isMain;
+    if (!isPhoneTurn() || quietByOthers) {
+        const st = Story.rewritePhoneHistory(eventData.chat, ctx0.chat || [], { mode: 'story', userName });
+        if (!quietByOthers && (listed.length || st.records)) {
+            const note = Story.buildStoryNote({ userName, contactNames: forList.map(c => c.name), digest, hasRecords: st.records > 0 });
+            const at = Story.findUserTurnIdx(eventData.chat, lastUserFloor().mes);
+            eventData.chat.splice(at >= 0 ? at : eventData.chat.length, 0, { role: 'system', content: note });
+        }
+        if (!eventData.dryRun) console.log(`[smart-phone] ${quietByOthers ? '别的脚本发的请求（不放手机说明）' : '正文回合'}：手机记录 ${st.records} 行${st.dropped ? `，更早的 ${st.dropped} 行从略` : ''}`);
+        return;
+    }
+
+    // ── 以下是手机回合 ──
 
     // v0.14.24 单轨化 STEP 1：原地 strip 预设的格式/字数/扩写冲突 token。
     // 在 chat 数组上修改，让 AI 看不到 <输出模板> / <正文> / 字数 / 扩写任务等。
     // 比 prompt 描述层"覆盖"更稳：直接从输入剥掉冲突指令。
-    if (Array.isArray(eventData.chat)) {
-        for (const msg of eventData.chat) {
-            if (msg && typeof msg.content === 'string') {
-                msg.content = Protocol.stripConflictingPresetTokens(msg.content);
-            }
+    for (const msg of eventData.chat) {
+        if (msg && typeof msg.content === 'string') {
+            msg.content = Protocol.stripConflictingPresetTokens(msg.content);
         }
     }
 
-    // v0.14.67 ⭐ 还原 chat 历史里 AI 之前发的 PHONE 块原文，**仅当前 thread 的**
-    // （切换联系人时旧 thread 的 NSFW 上下文不应污染新 thread）。
-    // 非当前 thread 的 assistant message 保持 '📱'（AI 看到 '📱' 知道有过其他对话但不知道内容）
-    // v0.14.85 ⭐ Bug A 修复：同时把 past user 消息的长 OOC wrapper 剥光，只留 user
-    // 实际说的话。原结构每条 user 消息都是 "📱 <Request: 几千字 OOC + user 实际消息夹中间>"，
-    // Flash 等小模型解析不出对话流 → AI 不知道自己之前说过什么。剥后 AI 看到清晰对话：
-    //   [user] 你今天怎么样
-    //   [asst] <PHONE><SMS FROM="X">还行</SMS></PHONE>
-    //   [user] 一起吃饭吗
-    //   [asst] <PHONE>...</PHONE>
-    if (Array.isArray(eventData.chat)) {
-        const ctxChat = getContext()?.chat || [];
-        const currentTid = currentThread || '__global__';
-        // 按时间顺序收集所有 PHONE 块原文 — 仅当前 thread 的
-        const originals = [];
-        let skippedOtherThread = 0;
-        for (const m of ctxChat) {
-            if (!m || m.is_user) continue;
-            if (m.extra?.smartPhoneOriginal) {
-                const tid = m.extra?.smartPhoneThread || '__global__';
-                if (tid === currentTid) {
-                    originals.push(m.extra.smartPhoneOriginal);
-                } else {
-                    skippedOtherThread++;
-                    // 仍占位 placeholder，让 oi 索引按时序对齐
-                    originals.push(null);
-                }
-            }
-        }
-        let oi = 0;
-        let restored = 0;
-        let userCleaned = 0;
-        // v0.14.94 OOC user 消息剥壳：覆盖全部 3 种 OOC builder 格式
-        //   ① buildSendOOC（v0.14.83 后）：=== user 消息 === xxx === 完 ===
-        //   ② buildSendOOC（v0.14.83 前 / legacy）：用户发送的短信内容：「xxx」
-        //   ③ buildPostCommandOOC（命令角色发帖）：用户指令：「xxx」
-        //   ④ buildGroupPostCommandOOC（群聊生图）：场景描述：xxx
-        // 之前 v0.14.85 只盖 ①②，③④ 漏 → AI 看到一大段 OOC 协议无法识别真实 user 内容
-        // → bug 复现："命令她在小红书发帖" 类指令 AI 解读成空 / 历史污染
-        const EXTRACT_PATTERNS = [
-            // ① v0.14.83+ buildSendOOC + v0.14.94 buildPostCommandOOC/buildGroupPostCommandOOC bookend 格式
-            //    通用 === user (消息|指令|场景) === ... === 完 === 标识
-            { re: /===\s*user\s*(?:消息|指令|场景)\s*===\s*([\s\S]*?)\s*===\s*完\s*===/i, label: 'bookend' },
-            // ② legacy buildSendOOC（v0.14.83 前）
-            { re: /用户发送的短信内容\s*[:：]\s*([^\n]+?)(?=\s+\*\*|\s+用户索取|\s+\[|$)/, label: 'sms_legacy' },
-            // ③ buildPostCommandOOC（命令角色发帖）— 用户指令 中段保留作 fallback
-            { re: /用户指令\s*[:：]\s*([\s\S]+?)\s*(?:\*\*强制规则|\*\*规则|平台特|附图数量|🔁|$)/, label: 'cmd_post' },
-            // ④ buildGroupPostCommandOOC（群聊生图）— 场景描述 fallback
-            { re: /场景描述\s*[:：]\s*([\s\S]+?)\s*(?:\*\*|场景：由你|🔁|$)/, label: 'group_pic' },
-        ];
-        // 当前回合（chat 末尾的 user 消息）不动；只剥**历史**用户 OOC，让历史保持清晰
-        const lastUserIdx = currentUserIdx(eventData.chat);
-        for (let mi = 0; mi < eventData.chat.length; mi++) {
-            const m = eventData.chat[mi];
-            if (!m) continue;
-            // assistant 还原 PHONE 块（仅当前 thread）
-            if (m.role === 'assistant') {
-                if (m.content === '📱' && oi < originals.length) {
-                    if (originals[oi]) {
-                        m.content = originals[oi];
-                        restored++;
-                    }
-                    oi++;
-                }
-                continue;
-            }
-            // user 历史消息剥 OOC（保留当前回合 user 不动）
-            if (m.role === 'user' && mi !== lastUserIdx && typeof m.content === 'string') {
-                const c = m.content;
-                // 仅处理含 OOC 标记的（小红书/朋友圈/SMS/群聊等手机指令）
-                if (c.length > 200 && /(实时手机指令|手机短信|手机群聊|命令角色发帖|群聊生图指令|命令她在|发帖)/.test(c)) {
-                    let matched = null;
-                    for (const { re, label } of EXTRACT_PATTERNS) {
-                        const m1 = c.match(re);
-                        if (m1 && m1[1] && m1[1].trim()) {
-                            matched = { content: m1[1].trim().slice(0, 500), label };
-                            break;
-                        }
-                    }
-                    if (matched) {
-                        // 加上下文标签让 AI 知道是哪种指令历史
-                        // bookend 标签匹配 3 种 OOC，用 content 嗅探具体类型
-                        let prefix = '';
-                        if (matched.label === 'cmd_post' || /命令角色发帖|命令.{0,5}在.{0,5}发帖/.test(c)) {
-                            prefix = '[命令发帖] ';
-                        } else if (matched.label === 'group_pic' || /实时群聊生图|手机群聊/.test(c)) {
-                            prefix = '[群聊生图] ';
-                        }
-                        m.content = `${prefix}${matched.content}`;
-                        userCleaned++;
-                    } else {
-                        // 抓不到实际 user 文本时，至少把超长 OOC 标记为简短摘要
-                        m.content = '[手机指令]';
-                        userCleaned++;
-                    }
-                }
-            }
-        }
-        if (restored > 0 || userCleaned > 0) {
-            console.log(`[smart-phone v0.14.85] 还原 ${restored} 条 PHONE 块 + 剥 ${userCleaned} 条 past user OOC（thread "${currentTid}"，跳过 ${skippedOtherThread} 条其他 thread）`);
-        }
+    // 聊天记录里的手机楼层（0.19.0 起由 story-link.js 统一改写）：
+    //   · 现在开着的这个对话：用户那句只留他真说的话，她的回复还原成当时的 PHONE 块原文
+    //     （图片的 tag 不还原，只留 <pic/>，免得露骨的 tag 带偏后面的图）；
+    //   · 别的对话、发帖指令：写成一段"手机记录"，标明只有收发的两方知道
+    //     （原来用户那句光秃秃留在记录里、看不出是发给谁的，她的回复只剩一个 📱）；
+    //   · 正文楼层原样留着，所以手机里的她知道正文里发生过什么。
+    {
+        const curGroup = currentThread && isGroupThread(currentThread) ? State.findGroup(currentThread) : null;
+        const st = Story.rewritePhoneHistory(eventData.chat, ctx0.chat || [], {
+            mode: 'phone',
+            currentTid: currentThread || '__global__',
+            currentGroupName: curGroup?.name || '',
+            skipIdx: currentUserIdx(eventData.chat),
+            userName,
+            budget: 2000,
+        });
+        if (!eventData.dryRun) console.log(`[smart-phone] 手机回合（${currentThread || '没开对话'}）：还原 ${st.restored} 条回复、${st.said} 句用户的话，别的对话写成记录 ${st.records} 行`);
     }
 
-    // 名单只列这张卡的人（原来把所有卡的联系人都列进去）；人多时只列名字
-    const listed = s.worldbook?.showAllContacts ? s.contacts : partitionContacts(s.contacts, getActiveBookNames()).visible;
-    const forList = listed.length ? listed : s.contacts;
     const contacts = forList.map((c) => ({ name: c.name, note: forList.length > 12 ? '' : (c.title || c.note) }));
     const lore = (s.worldbook?.importedEntries || []).filter((e) => e.type === 'lore' && e.enabled);
 
@@ -981,6 +1084,7 @@ async function onPromptReady(eventData) {
         rerollExcludeNpcs: rerollExclude,
         splitPicGen,
         picGuide,
+        storyLink: { userName, digest },
     });
 
     // v0.14.24 单轨化 STEP 2：strip 之后再 push 协议（协议本身免疫被洗）。
@@ -1135,8 +1239,25 @@ function _resetPassTwoState() {
     _passTwoState.pendingPromises.clear();
 }
 
-function onGenerationStarted(type) {
+let _lastGenType = '';
+let _mainGenPending = false;    // 酒馆刚开始一次正式生成、它的提示词还没出来
+// 最近一次收进手机的那批消息：重新生成、滑动换一条时先把它们从手机里拿掉，不然新旧两份都在
+let _lastBatch = null;      // { chatId, userIdx, sid }
+
+function onGenerationStarted(type, _opts, dryRun) {
     if (window.__smartPhoneInternalQuietCall) return;
+    if (!dryRun) { _lastGenType = String(type || ''); _mainGenPending = type !== 'quiet'; }
+    if (!dryRun && (type === 'regenerate' || type === 'swipe') && _lastBatch) {
+        const chatId = getContext().chatId || 'default';
+        if (_lastBatch.chatId === chatId && _lastBatch.userIdx === lastUserFloor().idx) {
+            const removed = State.removeBatch(chatId, _lastBatch.sid);
+            const pics = removed.filter(m => m.pic).map(m => m.pic);
+            for (const tag of pics) picUrlCache.delete(tag);
+            if (pics.length) State.deletePicUrlsBatch(chatId, pics);
+            if (removed.length) rerender();
+        }
+        _lastBatch = null;
+    }
     _resetPassTwoState();
     const s = State.load();
     if (!s.enabled) return;
@@ -1291,6 +1412,150 @@ async function fillPlaceholderPicsViaPass2(parsed, chatId, userText) {
     }
 }
 
+/**
+ * 群消息分到各个群里。
+ * @param {boolean} preferOpen 手机回合：用户正开着一个群，回来的群消息都归它；正文回合只按群名找
+ * @param {string} [sid] 这一批的记号（见 State.removeBatch）
+ */
+function routeGroupMessages(chatId, groupMsgs, preferOpen, sid = '') {
+    // v0.14.0 GMSG 路由：按 group name 模糊匹配现有 active group 的 id，写入 cs.groupThreads
+    const allGroups = State.getActiveGroups();
+    // 按 group name 分组（同一回合可能跨多个群，但通常 1 个）
+    const byGroup = new Map();
+    for (const g of groupMsgs) {
+        // 优先按当前打开的群 ID 路由（user 在群聊里发消息触发的 GMSG 都归到该群）
+        let targetGroup = null;
+        if (preferOpen && currentThread && isGroupThread(currentThread)) {
+            targetGroup = State.findGroup(currentThread);
+        }
+        // fallback：按 GMSG.GROUP 属性精确/模糊匹配 active 群名
+        if (!targetGroup && g.group) {
+            targetGroup = allGroups.find(x => x.name === g.group)
+                || allGroups.find(x => x.name && (x.name.includes(g.group) || g.group.includes(x.name)));
+        }
+        if (!targetGroup) {
+            console.warn('[smart-phone] GMSG 找不到对应群，丢弃:', g);
+            continue;
+        }
+        // FROM 匹配：必须是该群成员（按 nameSnapshot 兜底匹配）
+        const memberNames = (targetGroup.members || []).map(m => m.nameSnapshot);
+        const isValidFrom = memberNames.includes(g.from)
+            || memberNames.some(n => n.includes(g.from) || g.from.includes(n));
+        if (!isValidFrom) {
+            console.warn(`[smart-phone] GMSG FROM "${g.from}" 不在群 "${targetGroup.name}" 成员列表，丢弃`);
+            continue;
+        }
+        const arr = byGroup.get(targetGroup.id) || [];
+        arr.push({
+            from: g.from,
+            type: 'text',
+            content: g.content,
+            time: g.time,
+            me: false,
+            pic: g.pic,
+            subjects: g.subjects, // 多角色合影时下游用
+            subject: g.subject, // v0.14.41 单数 SUBJECT，A 发 B 照片时填 B
+            ...(sid ? { sid } : {}),
+        });
+        byGroup.set(targetGroup.id, arr);
+    }
+    // 批量写入各群
+    for (const [gid, msgs] of byGroup) {
+        State.appendGroupMessages(chatId, gid, msgs);
+    }
+    return byGroup.size;
+}
+
+/** 一个对话（联系人名或群 id）里最后一条消息的时间，按分钟；没有返回 null。 */
+function threadLastTime(chatId, tid) {
+    if (!tid) return null;
+    const cs = State.getChatState(chatId);
+    const msgs = (isGroupThread(tid) ? cs.groupThreads?.[tid] : cs.threads?.[tid]) || [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+        const t = parseHHMM(msgs[i]?.time);
+        if (t !== null) return t;
+    }
+    return null;
+}
+
+/** 用户从手机发消息的时间：现在几点；这个对话最后一条比现在还晚（正文里的时间走得快）就排在它后一分钟。 */
+function nextSendTime(chatId, tid) {
+    const now = Protocol.nowHHMM();
+    const last = threadLastTime(chatId, tid);
+    const n = parseHHMM(now);
+    return (last !== null && n !== null && n <= last && last - n < 12 * 60) ? formatHHMM(last + 1) : now;
+}
+
+/** 给这一次回复收进手机的每条消息记上同一个记号，并记下是哪一回合的（重新生成时好拿掉）。 */
+function markBatch(parsed, chatId, floorIdx) {
+    const sid = `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    for (const key of ['sms', 'voice', 'hongbao', 'moments', 'forum', 'xhs']) {
+        for (const m of parsed[key] || []) m.sid = sid;
+    }
+    _lastBatch = { chatId, userIdx: lastUserFloor(floorIdx).idx, sid };
+    return sid;
+}
+
+/**
+ * 0.19.0 正文回合收到回复。
+ * 正文照预设写，原样留在楼层里。回复里要是附了手机块（正文里有人给他发来消息，或者他在正文里把消息发了出去），
+ * 把里面的消息收进手机界面，楼层里那一块换成一行读得懂的字（读的人看得到她发了什么，下一回合 AI 也看得到）。
+ * 没附手机块的回复一个字都不动。
+ */
+async function onStoryMessage(ctx, idx, msg, s) {
+    const raw = String(msg.mes || '');
+    // 思考的部分留在原处不看（模型在思考里打草稿写的标签不算）
+    const thinkEnd = raw.search(/<\/think(?:ing)?>/i);
+    const cut = thinkEnd < 0 ? 0 : thinkEnd + raw.slice(thinkEnd).indexOf('>') + 1;
+    const head = raw.slice(0, cut);
+    const body = raw.slice(cut);
+    const chatId = ctx.chatId || 'default';
+    const userName = ctx.name1 || '';
+    const listed = s.worldbook?.showAllContacts ? s.contacts : partitionContacts(s.contacts, getActiveBookNames()).visible;
+    // 正文回合只收消息和帖子；新人物的档案、评论这些是手机回合的事
+    const { parsed, text } = Story.takeStoryPhone(body, { userName, contactNames: (listed.length ? listed : s.contacts).map(c => c.name) });
+    if (!parsed) return;
+    window.__smartPhone_lastStoryRaw = body;      // 排查用：这一回合模型原本写的
+
+    // 一个对话里的时间不往回走（模型填的时间不一定接得上手机里已有的）
+    const byThread = new Map();
+    for (const m of parsed.sms) byThread.set(m.from, [...(byThread.get(m.from) || []), m]);
+    for (const [tid, list] of byThread) normalizeSmsTimes(list, threadLastTime(chatId, tid));
+
+    const sid = markBatch(parsed, chatId, idx);
+    if (s.imageGen?.splitPicGen) {
+        try { await fillPlaceholderPicsViaPass2(parsed, chatId, lastUserFloor(idx).mes); } catch (e) { console.warn('[smart-phone] 正文回合补图片 tag 失败', e); }
+    }
+    for (const name of new Set((parsed.sms || []).map(m => m.from))) State.activateChatThread(chatId, name);
+    if (parsed.sms?.length) State.appendMessages(chatId, parsed.sms);
+    if (parsed.hongbao?.length) State.appendMessages(chatId, parsed.hongbao);
+    if (parsed.voice?.length) State.appendMessages(chatId, parsed.voice);
+    if (parsed.moments?.length) State.appendMoments(chatId, parsed.moments);
+    if (parsed.forum?.length) State.appendForum(chatId, parsed.forum);
+    if (parsed.xhs?.length) State.appendXhs(chatId, parsed.xhs);
+    if (parsed.group?.length) routeGroupMessages(chatId, parsed.group, false, sid);
+
+    msg.mes = head ? `${head}\n${text}` : text;
+    if (Array.isArray(msg.swipes) && Number.isInteger(msg.swipe_id) && msg.swipes[msg.swipe_id] !== undefined) msg.swipes[msg.swipe_id] = msg.mes;
+    if (!msg.extra) msg.extra = {};
+    msg.extra.smartPhoneStory = true;
+    try {
+        const updateBlock = (await import('../../../../script.js')).updateMessageBlock;
+        if (typeof updateBlock === 'function') updateBlock(idx, msg);
+    } catch {}
+    try { await ctx.saveChat(); } catch {}
+
+    const incoming = [...(parsed.sms || []), ...(parsed.voice || []), ...(parsed.hongbao || [])].filter(m => !m.me);
+    if (incoming.length && typeof toastr !== 'undefined') {
+        const who = [...new Set(incoming.map(m => m.from))].join('、');
+        const first = incoming[0].from;
+        toastr.info(`${who}发来 ${incoming.length} 条消息，点这里看`, '📱 手机', { timeOut: 6000, onclick: () => openPhoneAt({ contact: first }) });
+        if (phoneRoot?.classList.contains('smart-phone-hidden')) { _unreadStory += incoming.length; syncUnreadBadge(); }
+    }
+    console.log(`[smart-phone] 正文回合收进手机：短信 ${parsed.sms?.length || 0} 条、群消息 ${parsed.group?.length || 0} 条、帖子 ${(parsed.moments?.length || 0) + (parsed.forum?.length || 0) + (parsed.xhs?.length || 0)} 条`);
+    rerender();
+}
+
 async function onMessageReceived() {
     const s = State.load();
     if (!s.enabled) return;
@@ -1298,6 +1563,11 @@ async function onMessageReceived() {
     const idx = ctx.chat.length - 1;
     const msg = ctx.chat[idx];
     if (!msg || msg.is_user) return;
+
+    // 0.19.0 正文回合（用户那句是在酒馆输入框里打的）：正文原样留着，只把里面附的手机块收进手机
+    if (!isPhoneTurn(idx)) return onStoryMessage(ctx, idx, msg, s);
+    // 这一楼已经收过了（楼层里只剩"📱 …"那一行）：消息被编辑、别的脚本改过楼层时会再进来一次，不重复处理
+    if (msg.extra?.smartPhoneOriginal && Story.isPhoneStub(msg.mes)) return;
 
     // v0.12.3 Bug 3 修复：先剥 <think>/<thinking> 块（DeepSeek-R1/V3 推理模型常加），
     // 再 parse PHONE 块。否则 reasoning prose 漏出来会显示在 ST 气泡里。
@@ -1432,27 +1702,17 @@ async function onMessageReceived() {
 
     // v0.14.69 计算当前 thread 最后一条消息的 time，作 normalize baseline
     // 保证跨回合时间单调递增（避免 AI 第二回合从 10:31 起、UI 显示乱序）
-    const _getThreadLastTime = (tid) => {
-        if (!tid) return null;
-        const cs = State.getChatState(chatId);
-        const msgs = (isGroupThread(tid) ? cs.groupThreads?.[tid] : cs.threads?.[tid]) || [];
-        for (let i = msgs.length - 1; i >= 0; i--) {
-            const t = parseHHMM(msgs[i]?.time);
-            if (t !== null) return t;
-        }
-        return null;
-    };
-    const threadLastTime = _getThreadLastTime(currentThread);
+    const lastTimeHere = threadLastTime(chatId, currentThread);
 
     if (parsed.sms?.length) {
         stripStageFromPic(parsed.sms);
         // SMS 路径：同 FROM 连续 ≥ 2 条 → +2..+8 分钟递增
-        normalizeSmsTimes(parsed.sms, threadLastTime);
+        normalizeSmsTimes(parsed.sms, lastTimeHere);
     }
     if (parsed.group?.length) {
         stripStageFromPic(parsed.group);
         // 群聊路径：所有 GMSG 按 emission 顺序单调递增（不按 FROM 分组，群聊里 N 个成员交错发言）
-        normalizeGroupTimes(parsed.group, threadLastTime);
+        normalizeGroupTimes(parsed.group, lastTimeHere);
     }
 
     // Phase D — pending command-character post: splice user images into matching post & flag for auto-reply
@@ -1694,6 +1954,7 @@ async function onMessageReceived() {
 
     // v0.14.63 pre-fire 对齐已移除 — 回滚到串联模式（render 时 triggerPicSlots 才 fire ComfyUI）
 
+    const batchSid = markBatch(parsed, chatId, idx);
     if (parsed.sms?.length) State.appendMessages(chatId, parsed.sms);
     if (parsed.moments?.length) State.appendMoments(chatId, parsed.moments);
     if (parsed.forum?.length) State.appendForum(chatId, parsed.forum);
@@ -1701,52 +1962,7 @@ async function onMessageReceived() {
     // group / hongbao / voice currently routed into threads as well
     if (parsed.hongbao?.length) State.appendMessages(chatId, parsed.hongbao);
     if (parsed.voice?.length) State.appendMessages(chatId, parsed.voice);
-    if (parsed.group?.length) {
-        // v0.14.0 GMSG 路由：按 group name 模糊匹配现有 active group 的 id，写入 cs.groupThreads
-        const allGroups = State.getActiveGroups();
-        // 按 group name 分组（同一回合可能跨多个群，但通常 1 个）
-        const byGroup = new Map();
-        for (const g of parsed.group) {
-            // 优先按当前打开的群 ID 路由（user 在群聊里发消息触发的 GMSG 都归到该群）
-            let targetGroup = null;
-            if (currentThread && isGroupThread(currentThread)) {
-                targetGroup = State.findGroup(currentThread);
-            }
-            // fallback：按 GMSG.GROUP 属性精确/模糊匹配 active 群名
-            if (!targetGroup && g.group) {
-                targetGroup = allGroups.find(x => x.name === g.group)
-                    || allGroups.find(x => x.name && (x.name.includes(g.group) || g.group.includes(x.name)));
-            }
-            if (!targetGroup) {
-                console.warn('[smart-phone] GMSG 找不到对应群，丢弃:', g);
-                continue;
-            }
-            // FROM 匹配：必须是该群成员（按 nameSnapshot 兜底匹配）
-            const memberNames = (targetGroup.members || []).map(m => m.nameSnapshot);
-            const isValidFrom = memberNames.includes(g.from)
-                || memberNames.some(n => n.includes(g.from) || g.from.includes(n));
-            if (!isValidFrom) {
-                console.warn(`[smart-phone] GMSG FROM "${g.from}" 不在群 "${targetGroup.name}" 成员列表，丢弃`);
-                continue;
-            }
-            const arr = byGroup.get(targetGroup.id) || [];
-            arr.push({
-                from: g.from,
-                type: 'text',
-                content: g.content,
-                time: g.time,
-                me: false,
-                pic: g.pic,
-                subjects: g.subjects, // 多角色合影时下游用
-                subject: g.subject, // v0.14.41 单数 SUBJECT，A 发 B 照片时填 B
-            });
-            byGroup.set(targetGroup.id, arr);
-        }
-        // 批量写入各群
-        for (const [gid, msgs] of byGroup) {
-            State.appendGroupMessages(chatId, gid, msgs);
-        }
-    }
+    if (parsed.group?.length) routeGroupMessages(chatId, parsed.group, true, batchSid);
 
     // v0.14.29 After-dispatch: 只在 AI 没吐 inline COMMENT 时才走异步 fallback 二次调用
     // 若 inlineCount >= 2 → AI 已经把评论挂上了，跳过异步调用（消除概率失败）
@@ -1801,7 +2017,9 @@ async function onMessageReceived() {
     // v0.14.46 用 stripAllPhoneTags 替代 stripPhoneBlock — 同时清掉裸标签（lenient parser 路径）
     const stripped = Protocol.stripAllPhoneTags(msg.mes);
     if (stripped !== msg.mes || proseFallbackUsed) {
-        msg.mes = (isStrictMode || proseFallbackUsed) ? '📱' : (stripped || '📱');
+        // 0.19.0 楼层里留一行短的（"📱 顾清澜回了 2 条"）：翻聊天记录时看得出这一楼是什么
+        msg.mes = Story.replyFloorSummary(parsed);
+        if (Array.isArray(msg.swipes) && Number.isInteger(msg.swipe_id) && msg.swipes[msg.swipe_id] !== undefined) msg.swipes[msg.swipe_id] = msg.mes;
         try {
             const updateBlock = (await import('../../../../script.js')).updateMessageBlock;
             if (typeof updateBlock === 'function') updateBlock(idx, msg);
@@ -1942,7 +2160,7 @@ async function handleSendSMS(text) {
     if (!text || !currentThread) return;
     const ctx = getContext();
     const chatId = ctx.chatId || 'default';
-    const time = Protocol.nowHHMM();
+    const time = nextSendTime(chatId, currentThread);
 
     // v0.14.0 群聊分支
     if (isGroupThread(currentThread)) {
@@ -1968,7 +2186,7 @@ async function handleSendSMS(text) {
             isGroup: true, groupName: group.name, memberNames,
         });
         const safeOoc = Protocol.makeRequestSafe(ooc);
-        ta.value = `📱 <Request: ${safeOoc}>`;
+        ta.value = `${Story.requestFloorLabel({ kind: 'group', group: group.name, text })} <Request: ${safeOoc}>`;
         ta.dispatchEvent(new Event('input', { bubbles: true }));
         document.querySelector('#send_but')?.click();
         return;
@@ -2002,7 +2220,7 @@ async function handleSendSMS(text) {
         crossThreadMentions: _crossThreadMentions,
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
-    ta.value = `📱 <Request: ${safeOoc}>`;
+    ta.value = `${Story.requestFloorLabel({ kind: 'sms', target: currentThread, text })} <Request: ${safeOoc}>`;
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#send_but')?.click();
 }
@@ -4109,7 +4327,7 @@ async function submitCommandPost({ targetName, platform, instruction, imageUrls 
         otherContactNames: contactNames,
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
-    ta.value = `📱 <Request: ${safeOoc}>`;
+    ta.value = `${Story.requestFloorLabel({ kind: 'post', target: targetName, platform, text: instruction })} <Request: ${safeOoc}>`;
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#send_but')?.click();
 }
@@ -4520,7 +4738,7 @@ async function submitGroupPhotoCommand({ groupId, mode, targetMembers, scene }) 
         mode, targetMembers, scene, time,
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
-    ta.value = `📱 <Request: ${safeOoc}>`;
+    ta.value = `${Story.requestFloorLabel({ kind: 'grouppic', group: group.name, text: scene })} <Request: ${safeOoc}>`;
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#send_but')?.click();
 }
