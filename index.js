@@ -38,6 +38,7 @@ import { renderSettings, bindSettingsHandlers, entryToContact, partitionContacts
 import { getActiveBookNames } from './lib/worldbook.js';
 import { escapeHtml, readPostImages } from './lib/util.js';
 import { cut, wellFormed } from './lib/text-safe.js';
+import { postHeat } from './lib/oily-netizen.js';
 
 import { icon } from './lib/icons.js';
 const EXT = 'smart-phone';
@@ -1138,7 +1139,7 @@ async function onPromptReady(eventData) {
                 floors: ctx0.chat || [], currentIdx: u.idx, request: u.mes,
                 head: LiveStyle.phoneHead({ userName: userName || '他' }),
                 cast, protocol: styleRule,
-                style: LiveStyle.styleForTurn(req.kind, req.platform || '', { count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '' }),
+                style: LiveStyle.styleForTurn(req.kind, req.platform || '', { count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '' }),
                 currentTid: currentThread || '__global__', currentGroupName: curGroup?.name || '', userName,
                 outsider: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net,
             });
@@ -3031,6 +3032,9 @@ async function handleDarkSubmit({ nick, title, body, woman, mode, shot, showFace
         post.images = picked;
         post.photoNote = imageNote(chatId, picked);
         if (!post.woman) post.woman = Social.picAttr(picked.find(x => /^<pic/i.test(x)) || picTagOfUrl(chatId, picked[0]) || '', 'SUBJECT');
+        // 从聊天里勾图发过来的：没在"发谁"那一栏选人，照片里是谁是从图上认的。帖子是哪一种也跟着定下来
+        // （原来这种帖 mode 是空的，回帖的人被告知"一个男人发帖问大家话"，对着照片说不到点上）
+        if (post.woman && !post.mode) post.mode = State.findContact(post.woman)?.net ? 'brag' : 'cuck';
     } else if (woman && s.set) {
         // 一套：头一张是没发觉时拍的，中间是过程中的，最后是事后的
         const set = pickShotSet(s.set, darkPosts(chatId).slice(-2).flatMap(p => p.shots || []), { showFace });
@@ -5468,7 +5472,12 @@ async function submitCommandPost({ targetName, platform, instruction, imageUrls 
     rerender();
 
     // Set pending state so onMessageReceived will splice user images into the AI's post
-    pendingPostCommand = { platform, targetName, time, imageUrls: [...imageUrls], instruction };
+    // 贴吧、小红书上她发的帖：帖子里是她自己的照片时，下面的陌生网友照网上下头男的路子评论（lib/oily-netizen.js）。
+    // 他附了图：看图里她露到什么份上；没附图：照片是她这一回合自己拍的，先记成 auto。朋友圈是熟人，不走这一路。
+    const cmdNote = imageNote(chatId, imageUrls);
+    const oily = platform === '朋友圈' ? ''
+        : (imageUrls.length ? postHeat({ photoNote: cmdNote, content: instruction }) : (postHeat({ content: instruction }) || 'auto'));
+    pendingPostCommand = { platform, targetName, time, imageUrls: [...imageUrls], instruction, oily };
     lastPostCommand = null;
 
     // Send OOC via ST input → main chat AI
@@ -5485,8 +5494,9 @@ async function submitCommandPost({ targetName, platform, instruction, imageUrls 
         : [];
     const ooc = Protocol.buildPostCommandOOC({
         targetName, time, platform, instruction, imageCount: imageUrls.length,
-        imageNote: imageNote(chatId, imageUrls),
+        imageNote: cmdNote,
         otherContactNames: contactNames,
+        oily,
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
     ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'post', target: targetName, platform, text: instruction })} <Request: ${safeOoc}>`);
