@@ -2329,3 +2329,63 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .df-wrap .phone-img-grid-4 { max-width: 100%; gap: 6px; }
 .df-wrap .phone-img-grid-4 .phone-img-cell { aspect-ratio: 3 / 4; border-radius: 8px; }
 .df-wrap .phone-img-grid-4 .phone-img-cell .phone-image-slot { font-size: 12px; text-align: center; padding: 6px; }
+
+/* ══ 0.22.0：配图、带图评论、帖子下面的按钮、网友、匿名论坛的套图 ══ */
+.sp-img-row { padding: 8px 12px 0; }
+.sp-img-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #525252; flex-wrap: wrap; }
+.sp-img-head > span { flex: 1; min-width: 60px; }
+.sp-img-head .phone-btn { min-height: 34px; padding: 6px 10px; font-size: 13px; display: inline-flex; align-items: center; gap: 4px; }
+.sp-img-thumbs { margin-top: 8px; }
+.sp-thumb { position: relative; }
+.sp-thumb-tag { width: 100%; height: 100%; box-sizing: border-box; padding: 4px; font-size: 10px; line-height: 1.25; color: #334155; background: #e2e8f0; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; word-break: break-all; }
+.sp-thumb-tag small { color: #64748b; font-size: 9px; }
+.df-wrap .sp-img-head, .df-compose .sp-img-head { color: #a3a9b6; }
+.sp-cmt-strip { padding: 6px 10px 0; align-items: center; }
+.sp-cmt-strip .pf-img-cell { width: 52px; height: 52px; }
+.sp-cmt-note { font-size: 11px; color: #64748b; margin-left: 6px; }
+.sp-cmt-img.has { color: #07c160; }
+.moments-input-row .sp-cmt-img { flex: 0 0 auto; background: none; border: none; padding: 4px; color: #64748b; }
+.sp-post-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sp-post-actions:empty { display: none; }
+.sp-act { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 6px 10px; min-height: 32px; border-radius: 14px; }
+.df-wrap .sp-act { background: #2a2e37; color: #d7dae0; border: 1px solid #3a3f4b; }
+.sp-pk-album { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sp-pk-album .phone-select { flex: 1 1 120px; min-width: 0; }
+.sp-pk-none { font-size: 12px; color: #64748b; padding: 6px 0; }
+.sp-pk-chat.selected { outline: 3px solid #07c160; outline-offset: -3px; }
+.sp-show-post { font-size: 12px; line-height: 1.5; color: #334155; background: #f1f5f9; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+.sp-show-hint { font-size: 12px; color: #64748b; margin: 6px 0 2px; }
+.pp-section { margin: 14px 4px 6px; font-size: 13px; font-weight: 600; color: #334155; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pp-section small { font-weight: 400; color: #64748b; font-size: 11px; }
+.pp-state.pp-net { background: #e0f2fe; color: #0369a1; }
+.pp-file { font-size: 12px; line-height: 1.5; margin-bottom: 8px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 8px; background: #f8fafc; }
+.pp-file-row { display: flex; gap: 8px; padding: 2px 0; }
+.pp-file-row span { flex: 0 0 76px; color: #64748b; }
+.pp-file-row b { flex: 1; font-weight: 500; color: #1e293b; word-break: break-word; }
+.phone-thread-net { margin-left: 6px; font-size: 11px; font-weight: 400; color: #0369a1; background: #e0f2fe; border-radius: 8px; padding: 1px 6px; }
+.tb-self-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: #fde68a; color: #92400e; font-size: 11px; line-height: 17px; font-weight: 500; }
+.df-series-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: #3a3f4b; color: #e9d5ff; font-size: 11px; line-height: 17px; }
+.df-update { background: rgba(124, 58, 237, 0.10); border-left: 3px solid #7c3aed; }
+.df-update-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; background: #7c3aed; color: #fff; font-size: 11px; line-height: 17px; }
+.df-mode-note { margin: 6px 12px 0; font-size: 12px; color: #c4b5fd; }
+/* 套图：4 张 2×2，6 张 3×2，9 张 3×3，都铺满帖子的宽度，竖着的格子 */
+.df-wrap .phone-img-grid-9 { max-width: 100%; gap: 5px; }
+.df-wrap .phone-img-grid-9 .phone-img-cell { aspect-ratio: 3 / 4; border-radius: 6px; }
+.df-wrap .phone-img-grid-9 .phone-img-cell .phone-image-slot { font-size: 11px; text-align: center; padding: 4px; }
+.df-wrap .tb-floor .phone-img-grid { max-width: 100%; }
+.df-wrap .tb-floor .phone-img-grid-1, .df-wrap .tb-floor .phone-img-grid-2 { max-width: 260px; }
+.df-wrap .tb-floor .phone-img-cell { aspect-ratio: 3 / 4; border-radius: 6px; }
+
+/* ══ 0.22.2：全部解除、图不在了 ══ */
+.pp-unlock { background: rgba(100, 116, 139, 0.08); }
+.pp-unlock .pp-batch-note { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: #475569; }
+.pp-unlock-all { background: #fff; color: #334155; border: 1px solid #cbd5e1; border-radius: 16px; padding: 7px 14px; font-size: 13px; }
+.pp-state.pp-lost { color: #b45309; background: #fef3c7; }
+.phone-pic-missing {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    width: 100%; height: 100%; min-height: 110px; box-sizing: border-box; padding: 10px;
+    text-align: center; font-size: 12.5px; line-height: 1.6; color: #92400e;
+    background: #fffbeb; border: 1px dashed #fcd34d; border-radius: 10px; cursor: pointer;
+}
+.phone-pic-missing-small { min-height: 0; padding: 4px; font-size: 11px; border-radius: 6px; cursor: default; }
+.df-wrap .phone-pic-missing { color: #fcd34d; background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.4); }
