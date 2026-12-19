@@ -2432,3 +2432,19 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .sp-fwd-foot { margin-top: 7px; padding-top: 5px; border-top: 1px solid #eef0f3; font-size: 11px; color: #9ca3af; display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .phone-sel-action.phone-sel-dark:not(:disabled) { background: #1f2937; }
 .pp-batch-reroll { background: #fff; color: #1d4ed8; border: 1px solid #93c5fd; border-radius: 16px; padding: 7px 14px; font-size: 13px; display: inline-flex; align-items: center; gap: 5px; }
+
+/* ══ 12-19：网友档案挪到按钮下面、默认收着；建群和群设置里的网友；让她发帖时新拍几张 ══ */
+.pp-file.pp-file-wide { grid-column: 1 / -1; margin-bottom: 0; background: #fff; }
+.pp-file-more summary { cursor: pointer; padding: 4px 0 2px; color: #2563eb; font-size: 12px; list-style: none; }
+.pp-file-more summary::-webkit-details-marker { display: none; }
+.pp-file-more[open] summary { color: #64748b; }
+.phone-pick-net { margin-left: 4px; font-size: 11px; font-weight: 400; color: #0369a1; }
+.phone-group-settings-row { display: flex; align-items: center; gap: 8px; }
+.phone-group-settings-row > span:first-child { flex: 1; min-width: 0; }
+.sp-grp-kick { min-height: 28px; padding: 2px 10px; font-size: 12px; border-radius: 12px; background: #fff; color: #b91c1c; border: 1px solid #fecaca; }
+.sp-grp-add-row { display: flex; gap: 8px; align-items: center; }
+.sp-grp-add-row .phone-select { flex: 1; min-width: 0; }
+.sp-grp-add-row .phone-btn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.sp-cmd-shots { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; background: #f1f5f9; font-size: 12.5px; color: #334155; }
+.sp-cmd-shots[hidden] { display: none; }
+.sp-cmd-shots .pf-chip-row { margin: 0; }

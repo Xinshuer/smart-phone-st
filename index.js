@@ -33,6 +33,7 @@ import { generateFeedReplies } from './lib/feed-reply.js';
 import { renderDarkForum, bindDarkForumHandlers, setDarkView, getDarkDetailId, setDarkMeta, getDarkMeta, USER_SHOTS } from './lib/apps/darkforum.js';
 import { findForumEntry, generateDarkPost, generateDarkUserReplies, generateDarkCommentReplies, generateDarkFollowup, buildDarkPicTag, pickShotSet } from './lib/darkforum-api.js';
 import * as Social from './lib/social.js';
+import * as Journal from './lib/journal.js';
 import { renderXHS, bindXHSHandlers, getActiveView as xhsView, getActiveDetailId as xhsDetailId, setView as xhsSetView, TAGS as XHS_TAGS } from './lib/apps/xhs.js';
 import { renderSettings, bindSettingsHandlers, entryToContact, partitionContacts, setShowAllContactsFlag } from './lib/apps/settings.js';
 import { getActiveBookNames } from './lib/worldbook.js';
@@ -87,6 +88,9 @@ let pendingPostCommand = null; // { platform, targetName, time, imageUrls: [] }
 // 上一回"让她发帖"的指令：那一回合重新生成（点了重 roll、头一回没解析出来再来一遍）时接着用。
 // 原来指令用过一次就清掉，重新生成出来的帖子就不带用户勾的图了，她自己又现拍一张（12-18 用户报的"勾了图还画新图"）。
 let lastPostCommand = null;
+// 群里的多人照片（多女一男、多男一女）：画面是插件从姿势库里定好的，模型只管配话。
+// { groupId, group, tags: [pic 标签…], subjects: [[人名…]…], from: [发图的人…] }，收到回复时按顺序换到带图的群消息上
+let pendingGroupShots = null;
 
 // ─────────────────────────────────────────────────────────────────────────
 // Init
@@ -966,7 +970,9 @@ async function onPromptReady(eventData) {
     if (!isPhoneTurn() || quietByOthers) {
         const st = Story.rewritePhoneHistory(eventData.chat, ctx0.chat || [], { mode: 'story', userName });
         if (!quietByOthers && (listed.length || st.records)) {
-            const note = Story.buildStoryNote({ userName, contactNames: forList.map(c => c.name), digest, hasRecords: st.records > 0 });
+            // 不在楼层里的手机上的事（他发的帖、评论、转发、加好友、匿名论坛）：正文回合原来完全看不到
+            const happened = Journal.recall(chatId0, { mode: 'story', skipFloor: true, budget: 1000 });
+            const note = Story.buildStoryNote({ userName, contactNames: forList.map(c => c.name), digest, hasRecords: st.records > 0, happened });
             const at = Story.findUserTurnIdx(eventData.chat, lastUserFloor().mes);
             eventData.chat.splice(at >= 0 ? at : eventData.chat.length, 0, { role: 'system', content: note });
         }
@@ -1015,11 +1021,11 @@ async function onPromptReady(eventData) {
         if (group) {
             // v0.14.85 群成员档案从 1500 字削到 600 字（保核心性格/口癖/称呼/anchor 提示，
             // 删 verbose lore + 复杂背景）— Flash 等小模型 context 紧张，群成员人数多时容易爆
-            const members = State.resolveGroupMembers(group)
-                .filter(m => !m.isDeleted && m.contact)
+            // 12-19 群里的网友：用网友的短档案；别的聊天里加的网友不算（网友只在加上他的那个聊天里）
+            const members = groupMembersHere(group, chatId0)
                 .map(m => ({
                     name: m.nameSnapshot,
-                    profile: (contactText(m.contact) || m.contact.note || '').slice(0, 600),
+                    profile: (m.contact.net ? Social.netFriendGroupProfile(m.contact, userName || '他') : (contactText(m.contact) || m.contact.note || '')).slice(0, 600),
                 }));
             activeGroup = { name: group.name, members };
         }
@@ -1142,7 +1148,10 @@ async function onPromptReady(eventData) {
                 cast, protocol: styleRule,
                 style: LiveStyle.styleForTurn(req.kind, req.platform || '', { count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '' }),
                 currentTid: currentThread || '__global__', currentGroupName: curGroup?.name || '', userName,
-                outsider: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net,
+                // 让网友发帖的那一回合也一样：正文、别的对话不给她看（原来只管私聊）
+                outsider: (req.kind === 'sms' || req.kind === 'post') && !!State.findContact(req.target || currentThread || '')?.net,
+                // 她（她们）知道的、手机上别处的事（索引里按谁知道什么挑过）
+                memory: journalForTurn(req, chatId0, curGroup, u.idx),
             });
             // 酒馆自己要回头找的那几条（TauriTavern 的 Agent 系统提示词）原样留在最前面，不然它这一回合直接报错
             const host = PhonePrompt.hostOwnedMessages(eventData.chat);
@@ -1159,6 +1168,42 @@ async function onPromptReady(eventData) {
     // v0.14.24 单轨化 STEP 2：strip 之后再 push 协议（协议本身免疫被洗）。
     // 协议放 chat 末尾让它成为 AI 看到的最后一段（位置最高权重）。
     eventData.chat.push({ role: 'system', content: styleRule });
+}
+
+// 12-19 手机上的事的索引（lib/journal.js）：这一回合要说话的人知道的、不在眼前这个对话里的事，带真实先后。
+// 私聊：她一个人知道的；群聊：群里各人知道的，标着谁知道；让她发帖：她知道的。
+// 眼前这个对话自己的一来一回已经整段在提示词里，不重复放。网友只知道点了她名字的事。
+/** 群写成索引要的样子：id、群名、成员名字。 */
+function journalGroup(g) {
+    if (!g) return null;
+    return { id: g.id, name: g.name, members: State.resolveGroupMembers(g).filter(m => !m.isDeleted).map(m => m.nameSnapshot) };
+}
+/** 从手机发出去的一句：先记一条只有他那句话的（她回了以后，onMessageReceived 按同一层楼换成带回话的）。 */
+function journalSent(chatId, req, group = null) {
+    try {
+        const at = (getContext().chat || []).length + 1;   // 他这句进第 N 层，她的回复进第 N+1 层
+        Journal.logTurn(chatId, { req, parsed: null, group: journalGroup(group), ref: `floor:${at}` });
+    } catch (e) { console.warn('[smart-phone] 发出去的这句没记进索引', e); }
+}
+function journalForTurn(req, chatId, curGroup, userIdx = -1) {
+    try {
+        // 这一回合发出去时先记的那条（他这一句就在提示词里），不放
+        const excludeRefs = userIdx >= 0 ? [`floor:${userIdx + 1}`] : [];
+        if (req?.kind === 'group' || req?.kind === 'grouppic') {
+            const g = curGroup || (State.load().groups || []).find(x => x.name === req.group && !x.deletedAt);
+            if (!g) return '';
+            const speakers = State.resolveGroupMembers(g).filter(m => !m.isDeleted).map(m => ({ name: m.nameSnapshot, net: !!m.contact?.net }));
+            return Journal.recall(chatId, { mode: 'group', speakers, excludeVenues: [`group:${g.id}`], excludeRefs, budget: 1400 });
+        }
+        const who = req?.target || (currentThread && !isGroupThread(currentThread) ? currentThread : '');
+        if (!who) return '';
+        // 发帖那一回合：开着的是她的私聊时，私聊记录已经在提示词里
+        const ex = currentThread === who ? [`sms:${who}`] : [];
+        return Journal.recall(chatId, { mode: 'one', speakers: [{ name: who, net: !!State.findContact(who)?.net }], excludeVenues: ex, excludeRefs, budget: req?.kind === 'post' ? 900 : 1100 });
+    } catch (e) {
+        console.warn('[smart-phone] 索引没取出来', e);
+        return '';
+    }
 }
 
 // 人物和世界那一段：这个对话里的人的档案、他自己、世界的底子、通讯录里还有谁。
@@ -1643,6 +1688,23 @@ async function onStoryMessage(ctx, idx, msg, s) {
     if (parsed.forum?.length) State.appendForum(chatId, parsed.forum);
     if (parsed.xhs?.length) State.appendXhs(chatId, parsed.xhs);
     if (parsed.group?.length) routeGroupMessages(chatId, parsed.group, false, sid);
+    // 12-19 正文里收发的手机消息也记进索引（帖子下面回话的时候，她也知道正文里跟他发过什么）
+    try {
+        const byWho = new Map();
+        for (const m of [...(parsed.sms || []), ...(parsed.voice || [])]) {
+            if (!m.from) continue;
+            byWho.set(m.from, [...(byWho.get(m.from) || []), `${m.me ? (userName || '他') : m.from}：${Journal.clip(m.content, 60)}${m.pic ? '〔照片〕' : ''}`]);
+        }
+        for (const [name, lines] of byWho) {
+            Journal.log(chatId, { kind: 'sms', who: [name], venue: `sms:${name}`, floor: true, ref: `story:${idx}:${name}`, text: `正文里 ${userName || '他'} 跟 ${name} 在手机上发消息：${lines.join(' / ')}` });
+        }
+        const byGroup = new Map();
+        for (const m of parsed.group || []) byGroup.set(m.group || '群聊', [...(byGroup.get(m.group || '群聊') || []), `${m.from}：${Journal.clip(m.content, 40)}`]);
+        for (const [gname, lines] of byGroup) {
+            const g = journalGroup((State.load().groups || []).find(x => x.name === gname && !x.deletedAt));
+            Journal.log(chatId, { kind: 'group', who: g?.members || [], venue: `group:${g?.id || gname}`, floor: true, ref: `story:${idx}:group:${gname}`, text: `正文里群「${gname}」：${lines.join('；')}` });
+        }
+    } catch (e) { console.warn('[smart-phone] 正文里的手机消息没记进索引', e); }
 
     msg.mes = head ? `${head}\n${text}` : text;
     if (Array.isArray(msg.swipes) && Number.isInteger(msg.swipe_id) && msg.swipes[msg.swipe_id] !== undefined) msg.swipes[msg.swipe_id] = msg.mes;
@@ -1822,6 +1884,32 @@ async function onMessageReceived() {
         stripStageFromPic(parsed.group);
         // 群聊路径：所有 GMSG 按 emission 顺序单调递增（不按 FROM 分组，群聊里 N 个成员交错发言）
         normalizeGroupTimes(parsed.group, lastTimeHere);
+        // 12-19 群里的多人照片：这一回合带图的群消息，按顺序换成定好的画面；模型少写了图的补在后面
+        if (pendingGroupShots && /实时群聊生图指令/.test(_userText) && Story.parsePhoneRequest(_userText)?.group === pendingGroupShots.group) {
+            const ps = pendingGroupShots;
+            // 模型在占位里写的地点、光线（只认这一类词）并到定好的画面后面
+            const PLACE = /room|bed|sofa|couch|kitchen|bath|shower|office|car|hotel|window|curtain|balcony|pool|beach|outdoors|indoors|night|day|sunset|sunlight|lamp|light|dim|candle|floor|carpet|tatami|onsen|classroom|gym|locker|garden|forest|street|alley|rooftop|desk|table|chair|wall|stairs|elevator|studio|tent|train|park/;
+            const placeOf = (tag) => ((String(tag || '').match(/\sprompt="([^"]*)"/i) || [])[1] || '').split(',').map(t => t.trim().toLowerCase())
+                .filter(t => t && t.length <= 30 && /^[ -~]+$/.test(t) && PLACE.test(t) && !/sex|nude|penis|pussy|girl|boy/.test(t)).slice(0, 5).join(', ');
+            let place = '';
+            let k = 0;
+            for (const g of parsed.group) {
+                if (!g.pic) continue;
+                place = placeOf(g.pic) || place;
+                if (k < ps.tags.length) { g.pic = place ? ps.tags[k].replace(/"\/>$/, `, ${place}"/>`) : ps.tags[k]; g.subjects = ps.subjects[k]; g.subject = ''; if (!ps.from.includes(g.from)) g.from = ps.from[k % ps.from.length]; k++; }
+                else { g.pic = null; g.subjects = []; }
+            }
+            const lastTime = parsed.group[parsed.group.length - 1]?.time || Protocol.nowHHMM();
+            for (; k < ps.tags.length; k++) {
+                parsed.group.push({ group: ps.group, from: ps.from[k % ps.from.length], content: '', time: lastTime, pic: place ? ps.tags[k].replace(/"\/>$/, `, ${place}"/>`) : ps.tags[k], subjects: ps.subjects[k], subject: '' });
+            }
+            parsed.group = parsed.group.filter(g => String(g.content || '').trim() || g.pic);
+        }
+        // 12-19 把帖子转进群的那一回合只回文字：模型还是带了图的，图拿掉、字留着
+        if (/〔转发[^〕]{0,20}的帖子〕/.test(_userText)) {
+            for (const g of parsed.group) if (g.pic) { g.pic = null; g.subjects = []; }
+            parsed.group = parsed.group.filter(g => String(g.content || '').trim() || g.pic);
+        }
     }
 
     // Phase D — pending command-character post: splice user images into matching post & flag for auto-reply
@@ -2084,6 +2172,18 @@ async function onMessageReceived() {
     if (parsed.hongbao?.length) State.appendMessages(chatId, parsed.hongbao);
     if (parsed.voice?.length) State.appendMessages(chatId, parsed.voice);
     if (parsed.group?.length) routeGroupMessages(chatId, parsed.group, true, batchSid);
+    // 12-19 这一回合记进索引（lib/journal.js）。发出去时记过一条只有他那句话的，这里按同一层楼换成带她回话的；
+    // 重新生成、换一条也是同一层楼，换掉旧的那条
+    try {
+        const jreq = Story.parsePhoneRequest(lastUserFloor(idx).mes);
+        if (jreq) {
+            const jg = (jreq.kind === 'group' || jreq.kind === 'grouppic')
+                ? ((State.load().groups || []).find(x => x.name === jreq.group && !x.deletedAt) || (currentThread && isGroupThread(currentThread) ? State.findGroup(currentThread) : null))
+                : null;
+            const jpost = jreq.kind === 'post' ? ([...(parsed.moments || []), ...(parsed.forum || []), ...(parsed.xhs || [])].find(p => p.commandedByUser) || null) : null;
+            Journal.logTurn(chatId, { req: jreq, parsed, post: jpost, ref: `floor:${idx}`, group: journalGroup(jg) });
+        }
+    } catch (e) { console.warn('[smart-phone] 这一回合没记进索引', e); }
 
     // v0.14.29 After-dispatch: 只在 AI 没吐 inline COMMENT 时才走异步 fallback 二次调用
     // 若 inlineCount >= 2 → AI 已经把评论挂上了，跳过异步调用（消除概率失败）
@@ -2312,13 +2412,20 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
     if (isGroupThread(currentThread)) {
         const group = State.findGroup(currentThread);
         if (!group) { toastr.error('群聊不存在'); return; }
-        const members = State.resolveGroupMembers(group);
+        // 别的聊天里加的网友不在这个聊天的群里说话（网友只在加上他的那个聊天里）
+        const members = groupMembersHere(group, chatId);
         const memberNames = members.map(m => m.nameSnapshot);
+        // 转帖进群以后"这几回合还作数"的交代：转帖那一回合不算，之后每发一句用掉一回合
+        {
+            const tn = State.getChatState(chatId).threadNotes?.[currentThread];
+            if (tn && !keepNote) { tn.left = (tn.left || 0) - 1; if (tn.left < 0) delete State.getChatState(chatId).threadNotes[currentThread]; }
+        }
 
-        // 1. push 用户消息到 groupThreads
+        // 1. push 用户消息到 groupThreads（转帖时气泡里只有他说的那一句 + 帖子卡片）
         State.appendGroupMessages(chatId, currentThread, [{
             from: ctx.name1 || '我',
-            type: 'text', content: text, time, me: true,
+            type: 'text', content: shown ?? text, time, me: true,
+            ...(forward ? { forward } : {}),
         }]);
 
         const input = phoneRoot?.querySelector('#phone-input');
@@ -2332,7 +2439,9 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
             isGroup: true, groupName: group.name, memberNames,
         });
         const safeOoc = Protocol.makeRequestSafe(ooc);
-        ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'group', group: group.name, text })} <Request: ${safeOoc}>`);
+        const groupLabel = forward ? `${shown || ''}〔转发了${forward.pfName || ''}的一帖〕` : text;
+        journalSent(chatId, { kind: 'group', group: group.name, text: groupLabel }, group);
+        ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'group', group: group.name, text: groupLabel })} <Request: ${safeOoc}>`);
         ta.dispatchEvent(new Event('input', { bubbles: true }));
         document.querySelector('#send_but')?.click();
         return;
@@ -2366,7 +2475,9 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
     const _targetContact = State.findContact(currentThread);
     const _targetAnchor = _targetContact?.anchor?.prompt || '';
     // v0.14.41 跨 thread 上下文 — 找其他联系人最近 24h 提到 currentThread 的对话注入 OOC
-    const _crossThreadMentions = State.findCrossThreadMentions(chatId, currentThread, { hoursWindow: 24, perThreadMax: 3, totalMax: 8 });
+    // 12-19：这一段写的是"别的联系人跟他提到她的话，你应该知道"——别人背着她说的话也给了她（不该她知道的漏给了她）。
+    // 插件自己的提示词里改由索引（lib/journal.js）按谁知道什么给她，这一段只在关了"自己的提示词"、走老办法时还带
+    const _crossThreadMentions = State.load().api?.ownPrompt === false ? State.findCrossThreadMentions(chatId, currentThread, { hoursWindow: 24, perThreadMax: 3, totalMax: 8 }) : [];
     const ooc = Protocol.buildSendOOC({
         targetName: currentThread, time, userText: text, isGroup: false,
         targetAnchor: _targetAnchor,
@@ -2375,6 +2486,7 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
     const safeOoc = Protocol.makeRequestSafe(ooc);
     const labelText = forward ? `${shown || ''}〔转发了${forward.pfName || ''}的一帖〕`
         : relay ? `${shown || ''}〔转发了跟${relay.from || ''}的聊天记录〕` : text;
+    journalSent(chatId, { kind: 'sms', target: currentThread, text: labelText });
     ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'sms', target: currentThread, text: labelText })} <Request: ${safeOoc}>`);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#send_but')?.click();
@@ -2475,6 +2587,13 @@ async function sendRelay({ chatId, fromThread, target, say, items }) {
     State.activateChatThread(chatId, target);
     currentApp = 'messages'; currentThread = target; currentMessagesSubTab = 'chats';
     const relay = { from: fromThread, items: items.map(it => (it.kind === 'image' ? { kind: 'image', who: it.who, url: it.url } : { kind: 'text', who: it.who, text: it.text })) };
+    {
+        const nImg = items.filter(it => it.kind === 'image').length, nTxt = items.length - nImg;
+        Journal.log(chatId, {
+            kind: 'relay', who: [target], venue: `sms:${target}`,
+            text: `${userName} 把跟 ${fromThread} 的聊天记录（${[nTxt ? `${nTxt} 条消息` : '', nImg ? `${nImg} 张照片` : ''].filter(Boolean).join('、')}）转给了 ${target}${items.find(it => it.kind === 'text') ? `，里面有：${Journal.clip(items.filter(it => it.kind === 'text').slice(0, 2).map(it => `${it.who}：${it.text}`).join(' / '), 90)}` : ''}`,
+        });
+    }
     await handleSendSMS(cut(`${say || '（没写字，只转发了）'}\n${brief}`, 900), { keepNote: true, shown: say, relay });
 }
 
@@ -2746,6 +2865,7 @@ async function handleMomentsSubmit({ content, images = [] }) {
         date: `${now.getMonth() + 1}-${now.getDate()}`,
     };
     State.appendMoments(chatId, [post]);
+    journalOwnPost(chatId, 'moments', post);
     momentsSetView('feed');
     rerender();
     // v0.14.75 评论池跟随当前激活世界书（同 refresh 规则）；人多时每回换着来
@@ -2786,12 +2906,14 @@ async function handleMomentsComment(postId, text) {
     // 熟人多的时候只带几个进去，每回换着来
     const others = pool.sort(() => Math.random() - 0.5).slice(0, 5).map(c => ({ name: c.name, profile: feedProfile(c) }));
     try {
+        const fa = isUser ? { author: { name: authorName, isUser, profile: '' } } : feedAuthorFor(chatId, 'moments', post0, authorName);
         const replies = await generateFeedReplies({
             platform: 'moments', userName, userComment: text, thread, imageNote: imageNote(chatId, cmtImages),
             post: { content: post0.content || '', photoNote: post0.photoNote || '' },
-            author: { name: authorName, isUser, profile: isUser ? '' : feedProfile(findContactByName(authorName)) },
+            ...fa,
             others,
         });
+        journalComment(chatId, 'moments', post0, { authorName, isUser, text, replies });
         if (replies.length) {
             State.appendMomentsComment(chatId, postId, replies.map(r => ({ from: r.author, authorName: r.author, content: r.content, replyTo: r.replyTo, time: r.time })));
         } else {
@@ -2815,13 +2937,58 @@ function findContactByName(name) {
     return (State.load().contacts || []).find(c => c.name === name) || null;
 }
 /** 给评论区回话的人看的档案：身份、脾气、称呼那一段，不要外貌 tag。 */
-function feedProfile(contact) {
+function feedProfile(contact, cap = 520) {
     if (!contact) return '';
     // 档案开头的身份那几行（外貌那一大段不要）+ 性格条目里讲脾气、讲怎么待他的那两行
     const head = contactText(contact).split(/\n\s*(?:appearance|外貌|look)\b/i)[0];
     const traits = WB.personTraits(contact.name).split('\n')
         .filter(l => /^\s*(?:辈分|性格|口癖|说话方式|语气|对\{\{user\}\})\s*[:：]/.test(l)).slice(0, 4).join(' ');
-    return (`${head} ${traits}`.replace(/\s+/g, ' ').trim() || String(contact.note || '')).slice(0, 520);
+    return (`${head} ${traits}`.replace(/\s+/g, ' ').trim() || String(contact.note || '')).slice(0, cap);
+}
+
+/**
+ * 12-19 评论区里回他的发帖人（第 7 项）：认识他的（通讯录里的人、他加的网友）给全一点的档案（网友的档案里
+ * "怎么认识的""她对他一见钟情"在后半段，原来 420 字切掉了）、她知道的手机上的事（跟他刚聊过的在里面）、
+ * 这一帖是不是他叫她发的。
+ * @param {string} contactName 她在通讯录里的名字（小号发的帖传本人的名字）
+ */
+function feedAuthorFor(chatId, platform, post, authorName, contactName = authorName) {
+    const c = findContactByName(contactName);
+    if (!c) return { author: { name: authorName, isUser: false, profile: '' }, commanded: '', memory: '' };
+    const profile = c.net ? String(c.rawContent || '').replace(/\s+/g, ' ').trim() : feedProfile(c, 1100);
+    return {
+        author: { name: authorName, isUser: false, profile, known: true, net: !!c.net },
+        commanded: post.commandedByUser ? (post.commandInstruction || '（他叫她发的）') : '',
+        memory: Journal.recall(chatId, { mode: 'one', speakers: [{ name: contactName, net: !!c.net }], excludeVenues: [`post:${platform}:${post.id}`], budget: 900 }),
+    };
+}
+
+/** 他在帖子下面说了一句、得到的回话：记进索引。who：朋友圈是熟人都看得到；论坛、小红书是发帖的那个人（她认识他的话）。 */
+function journalComment(chatId, platform, post, { authorName = '', contactName = '', isUser = false, text = '', replies = [] } = {}) {
+    try {
+        const u = getContext().name1 || '他';
+        const pf = { moments: '朋友圈', forum: '贴吧', xhs: '小红书' }[platform] || platform;
+        const where = isUser ? `自己的${pf}` : `${authorName} 的${pf}${post.title ? `《${Journal.clip(post.title, 24)}》` : ''}`;
+        const back = (replies || []).slice(0, 3).map(r => `${r.author}：${Journal.clip(r.content, 50)}`).join('；');
+        const who = platform === 'moments' || isUser ? ['*'] : (findContactByName(contactName || authorName) ? [contactName || authorName] : []);
+        Journal.log(chatId, {
+            kind: isUser ? 'reply' : 'comment', who, venue: `post:${platform}:${post.id}`,
+            text: `${u} 在${where}下面${isUser ? '回了一句' : '评论'}：${Journal.clip(text, 80) || '〔贴了图〕'}${back ? `｜${back}` : ''}`,
+        });
+    } catch (e) { console.warn('[smart-phone] 评论没记进索引', e); }
+}
+
+/** 他自己发的帖记进索引（熟人都刷得到）。 */
+function journalOwnPost(chatId, platform, post) {
+    try {
+        const u = getContext().name1 || '他';
+        const pf = { moments: '朋友圈', forum: '贴吧', xhs: '小红书' }[platform] || platform;
+        const n = (post.images || []).length;
+        Journal.log(chatId, {
+            kind: 'post', who: ['*'], venue: `post:${platform}:${post.id}`, ref: `post:${platform}:${post.id}`,
+            text: `${u} 在${pf}发了${post.title ? `《${Journal.clip(post.title, 30)}》` : '一条'}：${Journal.clip(post.content || post.body || '', 90)}${n ? `（配了 ${n} 张图${post.photoNote ? `：${Journal.clip(post.photoNote, 60)}` : ''}）` : ''}`,
+        });
+    } catch (e) { console.warn('[smart-phone] 他发的帖没记进索引', e); }
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -2883,6 +3050,7 @@ async function handleForumSubmit({ title, content, board, images = [] }) {
         date: dateStr,
     };
     State.appendForum(chatId, [post]);
+    journalOwnPost(chatId, 'forum', post);
     forumSetView('detail', post.id);
     rerender();
     toastr.info('正在生成网友回复…');
@@ -2911,14 +3079,20 @@ async function handleForumReply(postId, text) {
     const isUser = post0.from === 'user';
     const authorName = isUser ? userName : (post0.author || post0.from || '楼主');
     try {
+        // 楼主认识他的（通讯录里的人、他加的网友、卡里的人用小号发的帖）：带上她知道的事、这一帖是不是他叫她发的
+        const fa = isUser ? { author: { name: authorName, isUser, profile: '' } }
+            : feedAuthorFor(chatId, 'forum', post0, authorName, post0.selfPosted && post0.woman ? post0.woman : authorName);
+        // 她自己用小号发的帖：楼主就是她，照她的档案回；他是用真名回的帖，她认得出来
+        if (!isUser && post0.selfPosted && post0.woman) {
+            fa.author.profile = `「${authorName}」是 ${post0.woman} 的小号，这一帖是她自己发的。${userName} 是用真名回的帖，她一眼认出是他：慌、嘴硬还是装不认识，照她的性格来。${feedProfile(findContactByName(post0.woman))}`;
+            fa.author.known = false;      // 认不认他由上面这句定
+        }
         const replies = await generateFeedReplies({
             platform: 'forum', userName, userComment: text, thread, imageNote: imageNote(chatId, cmtImages),
             post: { title: post0.title || '', content: post0.content || '', photoNote: post0.photoNote || '' },
-            // 她自己用小号发的帖：楼主就是她，照她的档案回；他是用真名回的帖，她认得出来
-            author: { name: authorName, isUser, profile: isUser ? '' : (post0.selfPosted && post0.woman
-                ? `「${authorName}」是 ${post0.woman} 的小号，这一帖是她自己发的。${userName} 是用真名回的帖，她一眼认出是他：慌、嘴硬还是装不认识，照她的性格来。${feedProfile(findContactByName(post0.woman))}`
-                : feedProfile(findContactByName(authorName))) },
+            ...fa,
         });
+        journalComment(chatId, 'forum', post0, { authorName, contactName: post0.selfPosted && post0.woman ? post0.woman : authorName, isUser, text, replies });
         if (replies.length) {
             State.appendForumReplies(chatId, postId, replies.map((r, i) => ({
                 from: r.author === authorName ? 'op' : 'stranger_' + i, author: r.author, content: r.content, replyTo: r.replyTo, isOp: r.author === authorName, time: r.time,
@@ -3051,6 +3225,11 @@ async function handleDarkSubmit({ nick, title, body, woman, mode, shot, showFace
     composeImages.dark = [];
     darkPosts(chatId).push(post);
     State.save();
+    // 匿名论坛上的事照片里的女人不知道（他转给她看了才知道，那时另记一条）
+    Journal.log(chatId, {
+        kind: 'dark', who: [], venue: `post:dark:${id}`, ref: `post:dark:${id}`,
+        text: `${ctx?.name1 || '他'} 用网名「${myNick}」在匿名论坛发帖《${Journal.clip(post.title, 30)}》${post.woman ? `，照片里是 ${post.woman}（${post.showFace ? '露着脸' : '没露脸'}）` : ''}：${Journal.clip(body, 60)}`,
+    });
     setDarkView('detail', id);
     await darkMoreReplies(id);
 }
@@ -3069,7 +3248,12 @@ async function darkMoreReplies(postId) {
     try {
         const forum = await darkForumEntry();
         const w = darkWomanInfo(chatId, post.woman);
-        if (post.kind === 'user') {
+        if (post.kind === 'her') {
+            // 他叫她用小号发的那一帖：再来几条陌生网友的回复
+            const replies = await Social.generateCommandedDarkReplies({ post, forum, heat: post.heat || 'spicy' });
+            if (replies.length) { post.replies.push(...replies); post.likes = (post.likes || 0) + replies.length * (5 + Math.floor(Math.random() * 15)); State.save(); }
+            else toastr.warning('这回没等到回复（看看手机 API 设置）');
+        } else if (post.kind === 'user') {
             const replies = await generateDarkUserReplies({ post, nick: post.author, userName: ctx?.name1 || '他', forum, woman: w });
             if (replies.length) { post.replies.push(...replies); post.likes = (post.likes || 0) + replies.length * (3 + Math.floor(Math.random() * 9)); State.save(); }
             else toastr.warning('这回没等到回复（看看手机 API 设置）');
@@ -3105,6 +3289,10 @@ async function handleDarkReply(postId, text) {
         const forum = await darkForumEntry();
         const before = { ...post, replies: post.replies.slice(0, -1) };
         const replies = await generateDarkCommentReplies({ post: before, userComment: text, nick, userName: ctx?.name1 || '他', forum, imageNote: imageNote(chatId, images) });
+        Journal.log(chatId, {
+            kind: 'dark', who: [], venue: `post:dark:${postId}`,
+            text: `${ctx?.name1 || '他'} 在匿名论坛${post.from === 'user' ? '自己的帖' : `「${Journal.clip(post.author, 16)}」的帖`}《${Journal.clip(post.title, 24)}》下面回帖：${Journal.clip(text, 60) || '〔贴了图〕'}${replies.length ? `｜${replies.slice(0, 2).map(r => `${r.author}：${Journal.clip(r.content, 40)}`).join('；')}` : ''}`,
+        });
         if (replies.length) { post.replies.push(...replies); State.save(); }
         else toastr.warning('这回没等到回复（看看手机 API 设置）');
     } catch (e) {
@@ -3185,6 +3373,7 @@ const ALBUM_KINDS = [
     ['selfie', '自拍（她自己拍的，穿戴整齐）'],
     ['private', '私房（内衣、撩人的、脱光的）'],
     ['sex', '亲热（跟你做的时候拍的、事后的）'],
+    ['mast', '自慰（她自己玩的时候拍的、玩完以后的）'],
 ];
 /** 小方块：地址是图，pic 标签是一行字（发出去才画）。 */
 function thumbHTML(item, i, { remove = true } = {}) {
@@ -3368,7 +3557,8 @@ function paintPostActions(screen) {
             }
         }
         if (mine || hers) btns.push(`<button class="phone-btn sp-act" data-act="repost">${icon('share', 14)} 转发到别的平台</button>`);
-        if (pf === 'dark') btns.push(`<button class="phone-btn sp-act" data-act="show">${icon('send', 14)} 转给她看</button>`);
+        // 12-19 四个平台的帖都能转到聊天里：转给一个人，或者转进一个群
+        btns.push(`<button class="phone-btn sp-act" data-act="show">${icon('send', 14)} 转发到聊天</button>`);
         box.innerHTML = btns.join('');
         box.querySelectorAll('.sp-act').forEach(b => b.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -3448,6 +3638,10 @@ async function handleDmPoster(platform, postId, btn) {
             window.smartImageGen?.refreshNetAnchors?.();
             // 会话进聊天列表（顶上一行"你已添加了…"）
             State.activateChatThread(chatId, nf.name);
+            Journal.log(chatId, {
+                kind: 'friend', who: [nf.name], venue: `sms:${nf.name}`,
+                text: `${userName} 在${PLATFORM_NAME[platform] || '网上'}刷到「${nick}」的帖${post.title ? `《${Journal.clip(post.title, 30)}》` : ''}，加了好友；${nf.gender === '男' ? '他' : '她'}叫 ${nf.name}`,
+            });
             return nf.name;
         } catch (e) {
             console.error('[smart-phone] 加好友', e);
@@ -3480,6 +3674,28 @@ function netFriendBriefs(chatId) {
 }
 /** 这一回合单给模型的几段：转帖时的交代、他在网上认识了谁。 */
 function turnNotes(req, userName, chatId) {
+    // 群聊回合：转帖进群的交代、群里的网友
+    if ((req?.kind === 'group' || req?.kind === 'grouppic') && currentThread && isGroupThread(currentThread)) {
+        const gid = currentThread;
+        const g = State.findGroup(gid);
+        const gp = [];
+        if (pendingTurnNote && pendingTurnNote.target === gid) gp.push(pendingTurnNote.text);
+        else {
+            const tn = State.getChatState(chatId).threadNotes?.[gid];
+            if (tn?.text && tn.left >= 0) gp.push(tn.text);
+        }
+        if (g) {
+            const members = groupMembersHere(g, chatId);
+            const gmsgs = State.getChatState(chatId).groupThreads?.[gid] || [];
+            const nets = members.filter(m => m.contact.net).map(m => ({
+                name: m.nameSnapshot, gender: m.contact.netData?.gender || '女',
+                said: gmsgs.filter(x => !x.me && x.from === m.nameSnapshot).length,
+            }));
+            const note = Social.groupNetNote({ userName: userName || '他', nets, fixed: members.filter(m => !m.contact.net).map(m => m.nameSnapshot) });
+            if (note) gp.push(note);
+        }
+        return gp.join('\n\n');
+    }
     const target = req?.target || (currentThread && !isGroupThread(currentThread) ? currentThread : '');
     const parts = [];
     if (pendingTurnNote && pendingTurnNote.target === target) parts.push(pendingTurnNote.text);
@@ -3496,7 +3712,46 @@ function turnNotes(req, userName, chatId) {
     return parts.join('\n\n');
 }
 
-// ── 把帖子转给她看（问她怎么看，或者拿给照片里的她本人看）──
+/** 这个聊天里看得到的群（跟聊天列表一样按这张卡的世界书过滤）。 */
+function visibleGroups() {
+    const s = State.load();
+    const showAll = !!s.worldbook?.showAllContacts;
+    const books = new Set(getActiveBookNames());
+    return State.getActiveGroups().filter((g) => {
+        if (!State.resolveGroupMembers(g).some(m => !m.isDeleted)) return false;
+        if (showAll) return true;
+        const sb = Array.isArray(g.sourceBook) ? g.sourceBook : (g.sourceBook ? [g.sourceBook] : []);
+        return sb.some(b => books.has(b));
+    });
+}
+/** 群里现在作数的成员：删掉的不算；别的聊天里加的网友不算（网友只在加上他的那个聊天里）。 */
+function groupMembersHere(group, chatId) {
+    return State.resolveGroupMembers(group).filter(m => !m.isDeleted && m.contact && !(m.contact.net && m.contact.netChat !== chatId));
+}
+
+/**
+ * 一帖的照片里是谁、这一帖是谁发的（转帖时给模型交代用）。
+ * @returns {{subject:string, posterKind:string, anon:boolean}}
+ *   posterKind：commanded 他叫她发的 / secret 她用小号偷偷发的 / user 他自己发的 / own 她自己的号发的 / other 别人发的
+ */
+function forwardFacts(chatId, platform, post) {
+    const author = posterOf(platform, post);
+    const imgs = readPostImages(post);
+    const firstTag = imgs.find(x => /^<pic/i.test(String(x).trim())) || picTagOfUrl(chatId, imgs.find(x => !/^<pic/i.test(String(x).trim())) || '') || '';
+    const tagSubj = Social.picAttr(firstTag, 'SUBJECT');
+    const mine = post.from === 'user' || post.kind === 'user';
+    const known = (n) => !!(n && State.findContact(n));
+    let subject = post.woman || '';
+    if (!subject && !mine && known(author) && !post.selfPosted) subject = author;
+    if (!subject && known(tagSubj)) subject = tagSubj;
+    const posterKind = post.commandedByUser && !mine ? 'commanded'
+        : post.selfPosted ? 'secret'
+            : mine ? 'user'
+                : (subject && subject === author) ? 'own' : 'other';
+    return { subject, posterKind, anon: platform === 'dark' };
+}
+
+// ── 把帖子转到聊天里：转给一个人（问她怎么看，或者拿给照片里的她本人看），或者转进一个群 ──
 function openShowToHerModal(platform, postId, fixedTarget = '') {
     if (document.getElementById('sp-show-modal')) return;
     const ctx = getContext();
@@ -3505,37 +3760,61 @@ function openShowToHerModal(platform, postId, fixedTarget = '') {
     if (!post) return;
     const women = getActiveBookContactsForFeed().map(c => c.name);
     const friends = netFriendsOf(chatId).filter(c => c.netData?.gender !== '男').map(c => c.name);
-    const subject = post.woman || '';
+    const { subject, posterKind, anon } = forwardFacts(chatId, platform, post);
     const list = fixedTarget ? [fixedTarget] : [...new Set([...(subject && women.includes(subject) ? [subject] : []), ...women, ...friends])];
-    if (!list.length) { toastr.warning('通讯录里还没有人'); return; }
+    // 群：照片里的人在里面的排前面
+    const groups = fixedTarget ? [] : visibleGroups()
+        .map(g => ({ g, has: !!subject && groupMembersHere(g, chatId).some(m => m.nameSnapshot === subject) }))
+        .sort((a, b) => (b.has ? 1 : 0) - (a.has ? 1 : 0));
+    if (!list.length && !groups.length) { toastr.warning('通讯录里还没有人'); return; }
     const modal = document.createElement('div');
     modal.id = 'sp-show-modal';
     modal.className = 'phone-forward-modal';
-    const hint = (name) => (name === subject
-        ? `照片里的人就是 ${name}：拿给她本人看，看她认不认、怎么找补。`
-        : `照片里不是 ${name}：让她看看，听她怎么说。`);
+    const groupOf = (v) => (v.startsWith('grp_') ? State.findGroup(v) : null);
+    const hint = (v) => {
+        const g = groupOf(v);
+        if (g) {
+            const inG = !!subject && groupMembersHere(g, chatId).some(m => m.nameSnapshot === subject);
+            return inG ? `照片里的 ${subject} 就在这个群里：她本人最羞最恼，别人看着起哄、拆台、替她脸红。`
+                : '群里的人都看得到这一帖，各自有反应。';
+        }
+        return v === subject
+            ? `照片里的人就是 ${v}：拿给她本人看，看她怎么找补。`
+            : `照片里不是 ${v}：让她看看，听她怎么说。`;
+    };
+    const opt = (n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}${State.findContact(n)?.net ? '（网友）' : ''}${n === subject ? '（照片里的就是她）' : ''}</option>`;
     modal.innerHTML = `
         <div class="phone-forward-card">
-            <div class="phone-forward-header"><span>把这一帖转给她</span><button type="button" class="phone-forward-close">${icon('close', 18)}</button></div>
+            <div class="phone-forward-header"><span>把这一帖转发到聊天</span><button type="button" class="phone-forward-close">${icon('close', 18)}</button></div>
             <div class="phone-forward-body">
                 <div class="sp-show-post"><b>${escapeHtml(post.title || '')}</b><br>${escapeHtml(String(post.content || post.body || '').slice(0, 90))}</div>
-                <div class="pf-cmd-section-label">转给谁</div>
-                <select id="sp-show-who" class="phone-select">${list.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}${n === subject ? '（照片里的就是她）' : ''}</option>`).join('')}</select>
+                <div class="pf-cmd-section-label">转给谁（一个人，或者一个群）</div>
+                <select id="sp-show-who" class="phone-select">
+                    ${groups.length ? `<optgroup label="群聊">${groups.map(({ g, has }) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}（群，${groupMembersHere(g, chatId).length} 人）${has ? `· ${escapeHtml(subject)}在里面` : ''}</option>`).join('')}</optgroup>` : ''}
+                    ${list.length ? `<optgroup label="联系人">${list.map(opt).join('')}</optgroup>` : ''}
+                </select>
                 <div id="sp-show-hint" class="sp-show-hint"></div>
-                <div class="pf-cmd-section-label">跟她说什么</div>
+                <div class="pf-cmd-section-label">跟她（她们）说什么</div>
                 <textarea id="sp-show-text" class="pf-textarea" rows="3" maxlength="200"></textarea>
             </div>
             <div class="phone-forward-footer">
                 <button type="button" class="phone-forward-cancel">取消</button>
-                <button type="button" class="phone-forward-submit">发给她</button>
+                <button type="button" class="phone-forward-submit">发送</button>
             </div>
         </div>`;
     getModalContainer().appendChild(modal);
     const who = modal.querySelector('#sp-show-who');
+    // 默认选：照片里的人自己；她不在通讯录里就选第一个联系人；没有联系人才选群
+    if (subject && list.includes(subject)) who.value = subject;
+    else if (list.length) who.value = list[0];
     const text = modal.querySelector('#sp-show-text');
     const sync = () => {
         modal.querySelector('#sp-show-hint').textContent = hint(who.value);
-        if (!text.dataset.touched) text.value = who.value === subject ? '这照片里的人，我怎么越看越像你' : '给你看个帖子，你觉得这女的怎么样';
+        if (text.dataset.touched) return;
+        const g = groupOf(who.value);
+        const inG = g && !!subject && groupMembersHere(g, chatId).some(m => m.nameSnapshot === subject);
+        text.value = g ? (inG ? `你们看看这个，像不像咱们群里的谁` : '你们看看这个帖子')
+            : who.value === subject ? '这照片里的人，我怎么越看越像你' : '给你看个帖子，你觉得这女的怎么样';
     };
     who.addEventListener('change', sync);
     text.addEventListener('input', () => { text.dataset.touched = '1'; });
@@ -3547,29 +3826,12 @@ function openShowToHerModal(platform, postId, fixedTarget = '') {
         const target = who.value;
         const say = text.value.trim() || '你看看这个';
         close();
+        const userName = ctx?.name1 || '他';
         const pfName = platform === 'dark' ? getDarkMeta().name : PLATFORM_NAME[platform];
         const imgs = readPostImages(post);
         const brief = Social.forwardBrief(post, pfName, post.photoNote ? '' : imageNote(chatId, imgs));
-        const faceHidden = platform === 'dark' ? !post.showFace : true;
-        pendingTurnNote = {
-            target,
-            text: Social.forwardStance({
-                isSubject: target === subject, faceHidden, userName: ctx?.name1 || '他', womanName: target, subjectName: subject,
-                isNetFriend: !!State.findContact(target)?.net, platformName: pfName, ownPost: !!post.selfPosted,
-            }),
-        };
-        // 之后接着聊的几回合：帖子里的事还作数（存在这个聊天的状态里，重开应用也在）
-        const csNote = State.getChatState(chatId);
-        if (!csNote.threadNotes || typeof csNote.threadNotes !== 'object') csNote.threadNotes = {};
-        csNote.threadNotes[target] = {
-            left: 6,
-            text: Social.forwardAfter({
-                isSubject: target === subject, userName: ctx?.name1 || '他', womanName: target, subjectName: subject,
-                platformName: pfName, ownPost: !!post.selfPosted, title: post.title || '',
-            }),
-        };
-        State.activateChatThread(chatId, target);
-        currentApp = 'messages'; currentThread = target; currentMessagesSubTab = 'chats';
+        // 脸挡没挡：匿名论坛看那一帖露不露脸；别的平台只有她小号偷偷发的那种打了黑条
+        const faceHidden = platform === 'dark' ? !post.showFace : posterKind === 'secret';
         // 气泡里只有他说的那一句，下面挂一张帖子卡片（点了跳到那一帖）；帖子里写了什么只给模型看
         const firstImg = imgs.map(x => (/^<pic/i.test(String(x).trim()) ? (State.getPicUrl(chatId, x) || (typeof picUrlCache.get(x) === 'string' ? picUrlCache.get(x) : '')) : x))
             .find(u => /^(https?:|\/)/i.test(String(u || ''))) || '';
@@ -3578,6 +3840,54 @@ function openShowToHerModal(platform, postId, fixedTarget = '') {
             title: cut(post.title || '', 60), snippet: cut(String(post.content || post.body || '').replace(/\s+/g, ' '), 70),
             thumb: firstImg, n: imgs.length,
         };
+        const csNote = State.getChatState(chatId);
+        if (!csNote.threadNotes || typeof csNote.threadNotes !== 'object') csNote.threadNotes = {};
+        const group = groupOf(target);
+        if (group) {
+            const members = groupMembersHere(group, chatId);
+            const subjectInGroup = !!subject && members.some(m => m.nameSnapshot === subject);
+            const netNames = members.filter(m => m.contact.net).map(m => m.nameSnapshot);
+            pendingTurnNote = {
+                target: group.id,
+                text: Social.groupForwardStance({ userName, groupName: group.name, platformName: pfName, subjectName: subject, subjectInGroup, faceHidden, posterKind, netNames, anon }),
+            };
+            csNote.threadNotes[group.id] = {
+                left: 4,
+                text: Social.groupForwardAfter({ userName, groupName: group.name, platformName: pfName, subjectName: subject, subjectInGroup, posterKind, title: post.title || '', anon }),
+            };
+            try {
+                Journal.log(chatId, {
+                    kind: 'forward', who: members.map(m => m.nameSnapshot), venue: `group:${group.id}`,
+                    text: `${userName} 把${pfName}上的一帖${post.title ? `《${cut(post.title, 30)}》` : ''}转进了群「${group.name}」${subjectInGroup ? `，照片里是群里的 ${subject}` : ''}`,
+                });
+            } catch (e) { console.warn('[smart-phone] 记事件', e); }
+            currentApp = 'messages'; currentThread = group.id; currentMessagesSubTab = 'chats';
+            await handleSendSMS(cut(`${say}\n${brief}`, 480), { keepNote: true, shown: say, forward });
+            return;
+        }
+        pendingTurnNote = {
+            target,
+            text: Social.forwardStance({
+                isSubject: target === subject, faceHidden, userName, womanName: target, subjectName: subject,
+                isNetFriend: !!State.findContact(target)?.net, platformName: pfName, ownPost: !!post.selfPosted, posterKind, anon,
+            }),
+        };
+        // 之后接着聊的几回合：帖子里的事还作数（存在这个聊天的状态里，重开应用也在）
+        csNote.threadNotes[target] = {
+            left: 6,
+            text: Social.forwardAfter({
+                isSubject: target === subject, userName, womanName: target, subjectName: subject,
+                platformName: pfName, ownPost: !!post.selfPosted, title: post.title || '', posterKind, anon,
+            }),
+        };
+        try {
+            Journal.log(chatId, {
+                kind: 'forward', who: [target], venue: `sms:${target}`,
+                text: `${userName} 把${pfName}上的一帖${post.title ? `《${cut(post.title, 30)}》` : ''}转给 ${target} 看${target === subject ? '（照片里的就是她）' : ''}`,
+            });
+        } catch (e) { console.warn('[smart-phone] 记事件', e); }
+        State.activateChatThread(chatId, target);
+        currentApp = 'messages'; currentThread = target; currentMessagesSubTab = 'chats';
         await handleSendSMS(cut(`${say}\n${brief}`, 480), { keepNote: true, shown: say, forward });
     });
 }
@@ -3591,7 +3901,8 @@ function openRepostModal(platform, postId) {
     if (!post) return;
     const targets = ['moments', 'forum', 'xhs', 'dark'].filter(k => k !== platform);
     const byHer = !!post.commandedByUser && post.from !== 'user';
-    const author = byHer ? posterOf(platform, post) : '';
+    // 匿名论坛上她发的那一帖，楼主是她小号的网名：转出去用她本人的号
+    const author = byHer ? (platform === 'dark' ? (post.woman || posterOf(platform, post)) : posterOf(platform, post)) : '';
     const modal = document.createElement('div');
     modal.id = 'sp-repost-modal';
     modal.className = 'phone-forward-modal';
@@ -3635,6 +3946,16 @@ async function repostTo({ chatId, from, to, post, text, byHer, author }) {
     const date = `${now.getMonth() + 1}-${now.getDate()}`;
     const time = Protocol.nowHHMM();
     const go = (app) => { currentApp = app === 'dark' ? 'darkforum' : app; rerender(); };
+    // 记进索引：转到匿名论坛的谁都不知道；她的帖用她的号转过去，她知道（转到朋友圈的熟人都看得到）。
+    // 他自己的帖转到别处，下面 handleXxxSubmit 自己会记
+    if (to === 'dark' || byHer) {
+        try {
+            Journal.log(chatId, {
+                kind: 'repost', who: to === 'dark' ? [] : (to === 'moments' ? [author, '*'] : [author]), venue: `post:${from}:${post.id}`,
+                text: `${userName} 把${byHer ? ` ${author} ` : '自己'}在${PLATFORM_NAME[from] || from}发的${title ? `《${Journal.clip(title, 30)}》` : '那一帖'}转到了${PLATFORM_NAME[to] || to}${to === 'dark' ? '（用他自己的网名发）' : '（还是用她的号发）'}`,
+            });
+        } catch (e) { console.warn('[smart-phone] 转帖没记进索引', e); }
+    }
     if (to === 'dark') {
         const id = `dark_user_${Date.now()}`;
         const woman = post.woman || (byHer ? author : '') || Social.picAttr(readPostImages(post).find(x => /^<pic/i.test(x)) || picTagOfUrl(chatId, images[0]) || '', 'SUBJECT');
@@ -3698,11 +4019,13 @@ async function handleXhsComment(postId, text) {
     const isUser = post0.from === 'user';
     const authorName = isUser ? userName : (post0.user || post0.from || '博主');
     try {
+        const fa = isUser ? { author: { name: authorName, isUser, profile: '' } } : feedAuthorFor(chatId, 'xhs', post0, authorName);
         const replies = await generateFeedReplies({
             platform: 'xhs', userName, userComment: text, thread, imageNote: imageNote(chatId, cmtImages),
             post: { title: post0.title || '', content: post0.body || '', photoNote: post0.photoNote || '' },
-            author: { name: authorName, isUser, profile: isUser ? '' : feedProfile(findContactByName(authorName)) },
+            ...fa,
         });
+        journalComment(chatId, 'xhs', post0, { authorName, isUser, text, replies });
         const post = State.findXhsPost(chatId, postId);
         if (replies.length && post) {
             post.comments.push(...replies.map((r, i) => ({
@@ -3748,6 +4071,7 @@ async function handleXhsSubmit({ title, body, tag, images = [] }) {
         date: dateStr,
     };
     State.appendXhs(chatId, [post]);
+    journalOwnPost(chatId, 'xhs', post);
     xhsSetView('detail', post.id);
     rerender();
 
@@ -4978,7 +5302,7 @@ function getCurrentChatImageUrls() {
     if (!currentThread) return [];
     const ctx = getContext();
     const cs = State.getChatState(ctx.chatId || 'default');
-    const msgs = cs.threads?.[currentThread] || [];
+    const msgs = (isGroupThread(currentThread) ? cs.groupThreads?.[currentThread] : cs.threads?.[currentThread]) || [];
     const chatId = ctx.chatId || 'default';
     const out = [];
     for (const m of msgs) {
@@ -5032,7 +5356,8 @@ function updateSelectionToolbar() {
     const countEl = tb.querySelector('#phone-sel-count');
     if (countEl) countEl.textContent = `${count} 张已选`;
     tb.querySelectorAll('.phone-sel-action').forEach((b) => {
-        b.disabled = count === 0;
+        // "让她发帖"不勾图也能点：她照指令新拍几张
+        b.disabled = count === 0 && b.dataset.target !== 'cmdpost';
     });
 }
 
@@ -5190,7 +5515,7 @@ function bindGlobalEventDelegation() {
     phoneRoot.querySelector('#phone-sel-cancel')?.addEventListener('click', () => exitSelectionMode());
     phoneRoot.querySelectorAll('.phone-sel-action').forEach((btn) => {
         btn.addEventListener('click', () => {
-            if (selectedImageUrls.size === 0) return;
+            if (selectedImageUrls.size === 0 && btn.dataset.target !== 'cmdpost') return;
             const target = btn.dataset.target; // 'cmdpost' / 'moments' / 'forum' / 'xhs'
             const urls = [...selectedImageUrls];
             if (target === 'cmdpost') {
@@ -5373,6 +5698,18 @@ function openForwardModal(target, initialImageUrls) {
 // ─────────────────────────────────────────────────────────────────────────
 function openCommandPostModal(targetName, preselected = []) {
     if (document.getElementById('phone-cmdpost-modal')) return;
+    // 12-19 从群里点开：先挑群里的谁发；男网友不发帖（他是来捧他、求照片的）
+    const fromGroup = isGroupThread(targetName) ? State.findGroup(targetName) : null;
+    const chatIdHere = getContext().chatId || 'default';
+    const posters = fromGroup
+        ? groupMembersHere(fromGroup, chatIdHere).filter(m => !(m.contact.net && m.contact.netData?.gender === '男')).map(m => m.nameSnapshot)
+        : [targetName];
+    if (!posters.length) { toastr.info('群里没有能发帖的人'); return; }
+    if (!fromGroup && State.findContact(targetName)?.net && State.findContact(targetName)?.netData?.gender === '男') {
+        toastr.info('他是男网友，让他发帖这里不做');
+        return;
+    }
+    targetName = posters[0];
 
     const allChatImages = getCurrentChatImageUrls();
     // 带进来的是图片元素上的完整地址，存着的可能是相对地址：按完整地址对，免得同一张图出现两回
@@ -5392,7 +5729,7 @@ function openCommandPostModal(targetName, preselected = []) {
 
     function imagePickerHTML() {
         if (allChatImages.length === 0) {
-            return `<div class="pf-cmd-empty">这个对话里还没有图<br><small>不选也行，她会自己拍一张配这条帖子</small></div>`;
+            return `<div class="pf-cmd-empty">这个对话里还没有图<br><small>不选也行，她照你写的新拍几张（下面选张数）</small></div>`;
         }
         return `<div class="pf-cmd-image-grid">${allChatImages.map((url, i) => `
             <div class="pf-img-cell pf-cmd-img-cell${pickedImages.has(url) ? ' selected' : ''}" data-url="${escapeHtml(url)}">
@@ -5419,31 +5756,50 @@ function openCommandPostModal(targetName, preselected = []) {
                     pickedImages.add(url);
                     cell.classList.add('selected');
                 }
+                syncShotRow();
             });
         });
     }
+    // 一张都不勾时：她照他写的新拍几张（12-19 用户："没有选中任何图片的情况下根据user描述生成图片，3/6/9张"）
+    let shotCount = 3;
+    function syncShotRow() {
+        const row = modal.querySelector('#pf-cmd-shot-row');
+        if (row) row.hidden = pickedImages.size > 0;
+        const lbl = modal.querySelector('#pf-cmd-picked-note');
+        if (lbl) lbl.textContent = pickedImages.size ? `勾了 ${pickedImages.size} 张：她就发这几张，不另拍` : '';
+    }
 
+    const darkName = getDarkMeta().name || '匿名论坛';
     modal.innerHTML = `
         <div class="phone-forward-card">
             <div class="phone-forward-header">
-                <span>命令 ${escapeHtml(targetName)} 发帖</span>
+                <span id="pf-cmd-title">让 ${escapeHtml(targetName)} 发帖</span>
                 <button type="button" class="phone-forward-close" title="关闭">${icon('close', 18)}</button>
             </div>
             <div class="phone-forward-body">
+                ${posters.length > 1 ? `<div class="pf-cmd-section-label">让谁发</div>
+                <select id="pf-cmd-who" class="phone-select">${posters.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}${State.findContact(n)?.net ? '（网友）' : ''}</option>`).join('')}</select>` : ''}
+                <div class="pf-cmd-section-label">发到哪儿</div>
                 <div class="pf-cmd-platform-row">
                     <button type="button" class="pf-chip selected" data-platform="朋友圈">朋友圈</button>
                     <button type="button" class="pf-chip" data-platform="论坛">论坛</button>
                     <button type="button" class="pf-chip" data-platform="小红书">小红书</button>
+                    <button type="button" class="pf-chip" data-platform="匿名论坛">${escapeHtml(darkName)}</button>
                 </div>
-                <div class="pf-cmd-section-label">附图：点一下勾上她发过的图，她就发这几张；<b>一张都不勾，她会新拍一张</b></div>
-                <div id="pf-cmd-image-area">${imagePickerHTML()}</div>
-                <div class="pf-cmd-section-label">指令</div>
+                <div id="pf-cmd-dark-note" class="sp-show-hint" hidden>${escapeHtml(darkName)}：她用匿名小号发，照片眼睛打黑条；是你叫她发的，她自己知道。</div>
+                <div class="pf-cmd-section-label">指令（写清楚要她拍什么、怎么写）</div>
                 <textarea id="pf-cmd-instruction" class="pf-textarea" rows="4" maxlength="500"
-                    placeholder="例：写得轻佻一点，让所有人都看到你今天穿成什么样"></textarea>
+                    placeholder="例：穿那条黑色吊带裙在卧室镜子前拍几张，配文写得轻佻一点"></textarea>
+                <div id="pf-cmd-shot-row" class="sp-cmd-shots">
+                    <span>一张图都不勾：她照你写的新拍</span>
+                    <div class="pf-chip-row">${[1, 3, 6, 9].map(n => `<button type="button" class="pf-chip sp-cmd-n${n === 3 ? ' selected' : ''}" data-n="${n}">${n} 张</button>`).join('')}</div>
+                </div>
+                <div class="pf-cmd-section-label">附图（可以不勾）：点一下勾上聊天里的图，她就发这几张 <b id="pf-cmd-picked-note"></b></div>
+                <div id="pf-cmd-image-area">${imagePickerHTML()}</div>
             </div>
             <div class="phone-forward-footer">
                 <button type="button" class="phone-forward-cancel">取消</button>
-                <button type="button" class="phone-forward-submit">命令发送</button>
+                <button type="button" class="phone-forward-submit">叫她发</button>
             </div>
         </div>
     `;
@@ -5452,6 +5808,16 @@ function openCommandPostModal(targetName, preselected = []) {
     function close() { modal.remove(); }
 
     wirePickerCells();
+    syncShotRow();
+    modal.querySelector('#pf-cmd-who')?.addEventListener('change', (e) => {
+        targetName = e.target.value;
+        modal.querySelector('#pf-cmd-title').textContent = `让 ${targetName} 发帖`;
+    });
+    modal.querySelectorAll('.sp-cmd-n').forEach((chip) => chip.addEventListener('click', () => {
+        modal.querySelectorAll('.sp-cmd-n').forEach((c) => c.classList.remove('selected'));
+        chip.classList.add('selected');
+        shotCount = parseInt(chip.dataset.n, 10) || 3;
+    }));
 
     // Platform chips
     modal.querySelectorAll('.pf-cmd-platform-row .pf-chip').forEach((chip) => {
@@ -5459,6 +5825,7 @@ function openCommandPostModal(targetName, preselected = []) {
             modal.querySelectorAll('.pf-cmd-platform-row .pf-chip').forEach((c) => c.classList.remove('selected'));
             chip.classList.add('selected');
             selectedPlatform = chip.dataset.platform;
+            modal.querySelector('#pf-cmd-dark-note').hidden = selectedPlatform !== '匿名论坛';
         });
     });
 
@@ -5467,27 +5834,115 @@ function openCommandPostModal(targetName, preselected = []) {
 
     modal.querySelector('.phone-forward-submit')?.addEventListener('click', async () => {
         const instruction = modal.querySelector('#pf-cmd-instruction')?.value?.trim() || '';
-        if (!instruction) { toastr.warning('请填写指令'); return; }
+        if (!instruction) { toastr.warning('写一句要她发什么'); return; }
         const imageUrls = [...pickedImages];
         close();
-        await submitCommandPost({ targetName, platform: selectedPlatform, instruction, imageUrls });
+        await submitCommandPost({ targetName, platform: selectedPlatform, instruction, imageUrls, shotCount: imageUrls.length ? 0 : shotCount });
     });
 }
 
-async function submitCommandPost({ targetName, platform, instruction, imageUrls }) {
+/**
+ * 照他写的指令排出几张照片（画图插件的 planShots），写成 pic 标签（发出去才画）。
+ * 画图插件没有这个接口、或者没排出来，返回 []。
+ */
+async function planCommandShots({ who, instruction, n, platform }) {
+    const pfKey = { 朋友圈: 'moments', 论坛: 'forum', 小红书: 'xhs', 匿名论坛: 'dark' }[platform] || 'moments';
+    let shots = [];
+    try {
+        const r = await window.smartImageGen?.planShots?.({ who, text: instruction, n, platform: pfKey });
+        if (Array.isArray(r)) shots = r.filter(sh => sh && (sh.tags || sh.pose));
+    } catch (e) { console.warn('[smart-phone] 排照片没排出来', e); }
+    const stamp = Date.now().toString(36);
+    return shots.slice(0, n).map((sh, i) => Social.buildPicTag({
+        subject: who, outfit: sh.outfit || '', pose: sh.pose || '', zh: sh.zh || '', tags: sh.tags || '',
+        n: `cmd_${stamp}_${i}`, hide: pfKey === 'dark' ? 'bar' : '',
+    }));
+}
+
+/** 叫她在匿名论坛发一帖（不走酒馆的主回合：照匿名论坛自己的路子直接写帖子和回帖）。 */
+async function submitDarkCommandPost({ chatId, targetName, instruction, imageUrls }) {
+    const ctx = getContext();
+    const userName = ctx?.name1 || '他';
+    const forum = await darkForumEntry();
+    const woman = darkWomanInfo(chatId, targetName);
+    const photoNote = imageUrls.length ? imageNote(chatId, imageUrls) : '';
+    const heat = postHeat({ photoNote, content: instruction }) || 'spicy';
+    const posts = darkPosts(chatId);
+    const usedNames = posts.slice(-3).flatMap(p => [p.author, ...(p.replies || []).map(r => r.author)]).filter(Boolean);
+    toastr.info(`${targetName} 正在${forum.name}上发帖…`, '', { timeOut: 5000 });
+    const j = await Social.generateCommandedDarkPost({ woman, userName, instruction, photoNote, forum, heat, usedNames });
+    if (!j) { toastr.warning('这回没发出来（看看手机 API 设置，或者再叫她发一次）'); return; }
+    const now = new Date();
+    const id = `dark_her_${Date.now()}`;
+    const post = {
+        id, kind: 'her', from: 'her', author: j.nick, title: j.title, content: j.content,
+        woman: targetName, mode: '', showFace: false, commandedByUser: true, commandInstruction: cut(instruction, 300),
+        photoNote, pic: null, images: imageUrls.length ? [...imageUrls] : undefined, heat,
+        replies: j.replies, time: Protocol.nowHHMM(), date: `${now.getMonth() + 1}-${now.getDate()}`,
+        likes: Math.floor(Math.random() * 900) + 80,
+    };
+    posts.push(post);
+    State.save();
+    try {
+        Journal.log(chatId, { kind: 'post', who: [targetName], venue: `post:dark:${id}`, text: `${userName} 叫 ${targetName} 用匿名小号在${forum.name}发了一帖《${cut(j.title, 30)}》${imageUrls.length ? `，配了 ${imageUrls.length} 张她自己的照片` : ''}` });
+    } catch (e) { console.warn('[smart-phone] 记事件', e); }
+    toastr.success(`${targetName} 在${forum.name}发好了，下面已经有 ${j.replies.length} 条回复`, '', { timeOut: 5000 });
+    // 还在她的对话里：跳到那一帖
+    if ((getContext().chatId || 'default') === chatId && currentApp === 'messages' && currentThread === targetName) {
+        currentApp = 'darkforum'; currentThread = null;
+        setDarkView('detail', id);
+        rerender();
+    }
+}
+
+async function submitCommandPost({ targetName, platform, instruction, imageUrls, shotCount = 0 }) {
     const ctx = getContext();
     const chatId = ctx.chatId || 'default';
     const time = Protocol.nowHHMM();
+    // 从群里点开的：指令和她的回应放回她的私聊里（这件事是他单独叫她做的）
+    if (currentThread !== targetName) {
+        State.activateChatThread(chatId, targetName);
+        currentApp = 'messages'; currentThread = targetName; currentMessagesSubTab = 'chats';
+    }
+    imageUrls = [...(imageUrls || [])];
+    let planned = 0;
+    if (!imageUrls.length && shotCount > 0) {
+        imageUrls = await planCommandShots({ who: targetName, instruction, n: shotCount, platform });
+        planned = imageUrls.length;
+        if (!planned && platform === '匿名论坛') {
+            // 画图插件排不出来：匿名论坛用它自己的那几套构图（1 张用她自己拍的私房照）
+            const stamp = Date.now().toString(36);
+            if (shotCount <= 1) {
+                const sh = Social.SELF_SHOTS[Math.floor(Math.random() * Social.SELF_SHOTS.length)];
+                imageUrls = [Social.buildPicTag({ subject: targetName, outfit: sh.outfit, pose: sh.pose, zh: sh.zh, tags: sh.tags, n: `cmd_${stamp}_0`, hide: 'bar' })];
+            } else {
+                const set = pickShotSet(shotCount <= 4 ? 4 : shotCount, darkPosts(chatId).slice(-2).flatMap(p => p.shots || []), { showFace: false });
+                // 套图头一张是"没发觉时被拍的"，她自己发的帖对不上：换成她自己对镜拍的一张
+                const sh0 = Social.SELF_SHOTS[Math.floor(Math.random() * Social.SELF_SHOTS.length)];
+                imageUrls = [
+                    Social.buildPicTag({ subject: targetName, outfit: sh0.outfit, pose: sh0.pose, zh: sh0.zh, tags: sh0.tags, n: `cmd_${stamp}_0`, hide: 'bar' }),
+                    ...set.slice(1).map((x, i) => buildDarkPicTag(targetName, x, `cmd_${stamp}_${i + 1}`, { outfit: '平时', showFace: false })),
+                ];
+            }
+            planned = imageUrls.length;
+        }
+    }
 
     // Visible bubble in chat showing what the user commanded
+    const pfShown = platform === '匿名论坛' ? (getDarkMeta().name || '匿名论坛') : platform;
     State.appendMessages(chatId, [{
         from: targetName,
         type: 'text',
-        content: `[命令她在${platform}发帖] ${instruction}${imageUrls.length ? `（附 ${imageUrls.length} 张图）` : ''}`,
+        content: `[叫她在${pfShown}发帖] ${instruction}${planned ? `（她新拍 ${planned} 张）` : imageUrls.length ? `（附 ${imageUrls.length} 张图）` : ''}`,
         time,
         me: true,
     }]);
     rerender();
+
+    if (platform === '匿名论坛') {
+        await submitDarkCommandPost({ chatId, targetName, instruction, imageUrls });
+        return;
+    }
 
     // Set pending state so onMessageReceived will splice user images into the AI's post
     // 贴吧、小红书上她发的帖：帖子里是她自己的照片时，下面的陌生网友照网上下头男的路子评论（lib/oily-netizen.js）。
@@ -5507,7 +5962,8 @@ async function submitCommandPost({ targetName, platform, instruction, imageUrls 
     }
     // v0.14.29 同回合 NPC 评论：把当前联系人池传给 OOC 让 AI 一次性生成主帖 + 3-6 条评论
     // v0.14.76 仅 platform === '朋友圈' 时用联系人池（半熟人评论网），论坛/小红书走陌生网友（不传）
-    const contactNames = platform === '朋友圈'
+    // 网友发朋友圈：卡里的人不认识她，不来评论
+    const contactNames = platform === '朋友圈' && !State.findContact(targetName)?.net
         ? feedCast(chatId, 8, targetName).map(c => c.name)
         : [];
     const ooc = Protocol.buildPostCommandOOC({
@@ -5517,6 +5973,7 @@ async function submitCommandPost({ targetName, platform, instruction, imageUrls 
         oily,
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
+    journalSent(chatId, { kind: 'post', target: targetName, platform, text: instruction });
     ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'post', target: targetName, platform, text: instruction })} <Request: ${safeOoc}>`);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#send_but')?.click();
@@ -5909,6 +6366,15 @@ function openCreateGroupModal() {
             const sourceBook = getActiveBookNames();
             const gid = State.createGroup({ name, memberContactIds, sourceBook });
             toastr.success(`已创建群聊「${name}」`);
+            try {
+                const names = checked.map(c => c.dataset.name).filter(Boolean);
+                const nets = names.filter(n => State.findContact(n)?.net);
+                const cid = getContext().chatId || 'default';
+                Journal.log(cid, {
+                    kind: 'groupjoin', who: names, venue: `group:${gid}`,
+                    text: `${getContext().name1 || '他'} 建了群「${name}」，拉进来 ${names.join('、')}${nets.length ? `（${nets.join('、')} 是他在网上认识的）` : ''}`,
+                });
+            } catch (e) { console.warn('[smart-phone] 记事件', e); }
             close();
             currentThread = gid;
             rerender();
@@ -6008,7 +6474,27 @@ async function submitGroupPhotoCommand({ groupId, mode, targetMembers, scene }) 
         paired_group_photo: '分组合照：' + targetMembers.join('、'),
         one_post_others_comment: targetMembers[0] + ' 发图，其他人评价',
         each_own_scene: targetMembers.join('、') + ' 各自发不同场景',
+        ffm: targetMembers.join('、') + ' 一起伺候你（多女一男）',
+        mmf: targetMembers[0] + ' 被几个男人一起弄（多男一女）',
     };
+    // 多人照片：画面由画图插件从姿势库的"多人"那一组里按先后定好三张
+    let shots = [];
+    pendingGroupShots = null;
+    if (mode === 'ffm' || mode === 'mmf') {
+        const cast = mode === 'ffm'
+            ? (targetMembers.length >= 3 ? 'fffm' : 'ffm')
+            : (/一群|一帮|好几个|三个|四个|五个|很多|轮/.test(scene) ? 'mmmf' : 'mmf');
+        shots = (await window.smartImageGen?.castShots?.(cast, 3)) || [];
+        if (!shots.length) { toastr.warning('多人的照片要画图插件和电脑上的姿势库都开着（双击"启动画图"）'); return; }
+        const stamp = Date.now().toString(36);
+        const who = mode === 'ffm' ? targetMembers : [targetMembers[0]];
+        pendingGroupShots = {
+            groupId, group: group.name,
+            from: who,
+            subjects: shots.map(() => [...who]),
+            tags: shots.map((sh, i) => `<pic SUBJECTS="${who.join(',').replace(/["<>]/g, '')}" pose="${sh.pose}" cast="${sh.cast || cast}" zh="${String(sh.zh || '').replace(/["<>]/g, '').slice(0, 80)}" n="multi_${stamp}_${i}" prompt="${String(sh.tags || '').replace(/["<>]/g, '')}${/(?<![a-z])nude(?![a-z])/.test(sh.tags || '') || sh.level !== 'explicit' ? '' : ', nude'}"/>`),
+        };
+    }
     State.appendGroupMessages(chatId, groupId, [{
         from: ctx.name1 || '我',
         type: 'text',
@@ -6023,6 +6509,7 @@ async function submitGroupPhotoCommand({ groupId, mode, targetMembers, scene }) 
         groupName: group.name,
         memberNames, activeMemberNames,
         mode, targetMembers, scene, time,
+        shots: shots.map(sh => sh.zh),
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
     ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'grouppic', group: group.name, text: scene })} <Request: ${safeOoc}>`);
@@ -6218,15 +6705,32 @@ function deleteStrangerHandler(name) {
 function openGroupSettingsModal(groupId) {
     const group = State.findGroup(groupId);
     if (!group) return;
+    const chatIdHere = getContext().chatId || 'default';
     const members = State.resolveGroupMembers(group);
+    // 12-19 已有的群也能把人加进来、踢出去（网友也一样）
     const memberRows = members.map(m => {
-        const tag = m.isDeleted ? '(已删除)' : (m.hasAnchor ? '有外貌' : '无外貌');
-        const tagClass = m.isDeleted ? 'phone-anchor-deleted' : (m.hasAnchor ? 'phone-anchor-ok' : 'phone-anchor-warn');
+        const otherChat = !!(m.contact?.net && m.contact.netChat !== chatIdHere);
+        const tag = m.isDeleted ? '(已删除)' : otherChat ? '别的聊天里的网友' : (m.hasAnchor ? '有外貌' : '无外貌');
+        const tagClass = m.isDeleted || otherChat ? 'phone-anchor-deleted' : (m.hasAnchor ? 'phone-anchor-ok' : 'phone-anchor-warn');
         return `<div class="phone-group-settings-row">
-            <span>${escapeHtml(m.nameSnapshot)}</span>
+            <span>${escapeHtml(m.nameSnapshot)}${m.contact?.net ? '<small class="phone-pick-net">（网友）</small>' : ''}</span>
             <span class="${tagClass}">${tag}</span>
+            <button type="button" class="phone-btn sp-grp-kick" data-cid="${escapeHtml(m.contactId)}" title="踢出群">踢出</button>
         </div>`;
     }).join('');
+    const inGroup = new Set(members.map(m => m.contactId));
+    const s0 = State.load();
+    const candidates = [
+        ...(s0.worldbook?.showAllContacts ? s0.contacts.filter(c => !c.net) : partitionContacts(s0.contacts, getActiveBookNames()).visible),
+        ...netFriendsOf(chatIdHere),
+    ].filter(c => c?.id && !inGroup.has(c.id));
+    const addRow = candidates.length ? `<div class="phone-form-row sp-grp-add">
+            <label class="phone-form-label">拉人进群</label>
+            <div class="sp-grp-add-row">
+                <select id="sp-grp-add-who" class="phone-select">${candidates.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.net ? `（网友${c.netData?.gender === '男' ? '，男' : ''}）` : ''}</option>`).join('')}</select>
+                <button type="button" class="phone-btn phone-btn-primary" id="sp-grp-add-btn">${icon('plus', 14)} 拉进来</button>
+            </div>
+        </div>` : '';
     const html = `<div class="phone-modal-bg" id="phone-group-settings-modal">
         <div class="phone-modal">
             <div class="phone-modal-hd">群设置</div>
@@ -6239,6 +6743,7 @@ function openGroupSettingsModal(groupId) {
                     <label class="phone-form-label">成员 (${members.filter(m => !m.isDeleted).length} 人)</label>
                     <div class="phone-group-settings-members">${memberRows}</div>
                 </div>
+                ${addRow}
             </div>
             <div class="phone-modal-ft">
                 <button class="phone-btn" data-modal-cancel>取消</button>
@@ -6255,6 +6760,37 @@ function openGroupSettingsModal(groupId) {
     modal.querySelectorAll('[data-modal-cancel]').forEach(b => b.addEventListener('click', close));
     modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
 
+    const userName = getContext().name1 || '他';
+    const logJoin = (text, who) => {
+        try { Journal.log(chatIdHere, { kind: 'groupjoin', who, venue: `group:${groupId}`, text }); } catch (e) { console.warn('[smart-phone] 记事件', e); }
+    };
+    modal.querySelectorAll('.sp-grp-kick').forEach(b => b.addEventListener('click', () => {
+        const g = State.findGroup(groupId);
+        if (!g) return;
+        const left = (g.members || []).filter(m => m.contactId !== b.dataset.cid);
+        if (left.length < 2) { toastr.warning('群里至少要留 2 个人'); return; }
+        const gone = (g.members || []).find(m => m.contactId === b.dataset.cid);
+        const goneName = State.findContactById(b.dataset.cid)?.name || gone?.nameSnapshot || '';
+        if (!confirm(`把 ${goneName} 踢出群「${g.name}」？`)) return;
+        State.updateGroup(groupId, { members: left });
+        logJoin(`${userName} 把 ${goneName} 踢出了群「${g.name}」`, [...left.map(m => m.nameSnapshot), goneName]);
+        toastr.success(`${goneName} 已经不在群里了`);
+        modal.remove();
+        rerender();
+        openGroupSettingsModal(groupId);
+    }));
+    modal.querySelector('#sp-grp-add-btn')?.addEventListener('click', () => {
+        const g = State.findGroup(groupId);
+        const c = State.findContactById(modal.querySelector('#sp-grp-add-who')?.value);
+        if (!g || !c) return;
+        State.updateGroup(groupId, { members: [...(g.members || []), { contactId: c.id, nameSnapshot: c.name }] });
+        logJoin(`${userName} 把 ${c.name} 拉进了群「${g.name}」${c.net ? `（${c.name} 是他在网上认识的，跟群里的人互不认识）` : ''}`,
+            [...(g.members || []).map(m => m.nameSnapshot), c.name]);
+        toastr.success(`${c.name} 进群了`);
+        modal.remove();
+        rerender();
+        openGroupSettingsModal(groupId);
+    });
     modal.querySelector('#phone-group-rename-confirm')?.addEventListener('click', () => {
         const newName = modal.querySelector('#phone-group-rename-input')?.value.trim();
         if (!newName) { toastr.warning('群名不能为空'); return; }
