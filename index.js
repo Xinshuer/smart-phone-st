@@ -1146,7 +1146,7 @@ async function onPromptReady(eventData) {
                 floors: ctx0.chat || [], currentIdx: u.idx, request: u.mes,
                 head: LiveStyle.phoneHead({ userName: userName || '他' }),
                 cast, protocol: styleRule,
-                style: LiveStyle.styleForTurn(req.kind, req.platform || '', { count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '' }),
+                style: LiveStyle.styleForTurn(req.kind, req.platform || '', { userName: userName || '他', count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '' }),
                 currentTid: currentThread || '__global__', currentGroupName: curGroup?.name || '', userName,
                 // 让网友发帖的那一回合也一样：正文、别的对话不给她看（原来只管私聊）
                 outsider: (req.kind === 'sms' || req.kind === 'post') && !!State.findContact(req.target || currentThread || '')?.net,
@@ -2786,6 +2786,9 @@ function autoLinkAndRefresh() {
 /** 联系人的档案正文：老的手动导入的存在联系人里，自动认出来的从内存取。 */
 function contactText(c) {
     if (!c) return '';
+    if (c.net && c.netData?.gender === '男') {
+        return Social.netFriendText(c.netData, { userName: getContext().name1 || '他', platform: c.netFrom?.platform || 'forum', postTitle: c.netFrom?.title || '' });
+    }
     return String(c.rawContent || WB.personText(c.name) || '');
 }
 /** 帖子、评论里出场的人：这个聊天里聊过的占一半，其余每回换着来（一张卡七八十个人，不能每次都是头几个）。 */
