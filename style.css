@@ -2372,6 +2372,13 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .df-wrap .phone-img-grid-9 { max-width: 100%; gap: 5px; }
 .df-wrap .phone-img-grid-9 .phone-img-cell { aspect-ratio: 3 / 4; border-radius: 6px; }
 .df-wrap .phone-img-grid-9 .phone-img-cell .phone-image-slot { font-size: 11px; text-align: center; padding: 4px; }
+/* 一帖 12 张：详情里 3 列 4 行，格子挨得紧一点；列表卡片上只摆画好的前三张小方图，最后一张角上写"共 12 张" */
+.df-wrap .phone-img-grid-12 { gap: 4px; }
+.df-thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 8px 0 2px; max-width: 300px; }
+.df-thumb-cell { position: relative; aspect-ratio: 1 / 1; border-radius: 6px; overflow: hidden; background: #14161a; }
+.df-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.df-thumb-more { position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 8px; background: rgba(0, 0, 0, 0.68); color: #fff; font-size: 11px; line-height: 16px; pointer-events: none; }
+.df-thumb-cell .phone-pic-missing { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
 .df-wrap .tb-floor .phone-img-grid { max-width: 100%; }
 .df-wrap .tb-floor .phone-img-grid-1, .df-wrap .tb-floor .phone-img-grid-2 { max-width: 260px; }
 .df-wrap .tb-floor .phone-img-cell { aspect-ratio: 3 / 4; border-radius: 6px; }
@@ -2448,3 +2455,159 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .sp-cmd-shots { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; background: #f1f5f9; font-size: 12.5px; color: #334155; }
 .sp-cmd-shots[hidden] { display: none; }
 .sp-cmd-shots .pf-chip-row { margin: 0; }
+
+/* ══ 0.24：暗格楼主的长帖（讲他怎么把她弄上手的），列表里露开头三行，详情里分段 ══ */
+.df-wrap .df-card-story { -webkit-line-clamp: 3; line-height: 1.55; }
+.df-wrap .df-story { font-size: 14px; line-height: 1.75; letter-spacing: 0.01em; margin-bottom: 4px; }
+.df-wrap .df-story .df-para { margin: 0 0 0.85em; }
+.df-wrap .df-story .df-para:last-child { margin-bottom: 0.4em; }
+
+/* ══ 0.24：看大图（lib/image-viewer.js）：左右滑着看这个对话 / 这一帖里的图 ══ */
+#sp-lightbox.sp-iv { overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; color: #f1f5f9; font-family: inherit; opacity: 1; transition: opacity 160ms ease-out; cursor: default; }
+#sp-lightbox.sp-iv.sp-iv-closing { opacity: 0; }
+#sp-lightbox .sp-iv-bg { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.94); }
+#sp-lightbox .sp-iv-track { position: absolute; inset: 0; will-change: transform; }
+#sp-lightbox .sp-iv-slide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+#sp-lightbox .sp-iv-slide[hidden] { display: none; }
+#sp-lightbox .sp-iv-img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; transform-origin: center center; -webkit-user-drag: none; -webkit-touch-callout: default; }
+#sp-lightbox.sp-iv-desk .sp-iv-img { cursor: zoom-out; }
+#sp-lightbox .sp-iv-msg { display: none; position: absolute; left: 24px; right: 24px; top: 50%; transform: translateY(-50%); text-align: center; font-size: 14px; line-height: 1.6; color: #cbd5e1; white-space: pre-line; pointer-events: none; }
+#sp-lightbox .sp-iv-failed .sp-iv-img { visibility: hidden; }
+#sp-lightbox .sp-iv-failed .sp-iv-msg { display: block; }
+#sp-lightbox .sp-iv-loading::after { content: '正在加载…'; position: absolute; left: 0; right: 0; top: 50%; text-align: center; font-size: 12px; color: #64748b; pointer-events: none; }
+#sp-lightbox .sp-iv-top { position: absolute; left: 0; right: 0; top: 0; height: 52px; padding-top: env(safe-area-inset-top, 0px); display: flex; align-items: center; justify-content: center; background: linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0)); pointer-events: none; }
+#sp-lightbox .sp-iv-count { font-size: 15px; font-weight: 600; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); transition: color 120ms; }
+#sp-lightbox.sp-iv-edge .sp-iv-count { color: #fbbf24; }
+#sp-lightbox .sp-iv-btn { display: flex; align-items: center; justify-content: center; border: none; padding: 0; margin: 0; color: #fff; background: rgba(15, 23, 42, 0.55); cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent; }
+#sp-lightbox .sp-iv-btn:hover { background: rgba(51, 65, 85, 0.85); }
+#sp-lightbox .sp-iv-close { position: absolute; right: 10px; top: calc(8px + env(safe-area-inset-top, 0px)); width: 40px; height: 40px; border-radius: 50%; }
+#sp-lightbox .sp-iv-nav { position: absolute; top: 50%; width: 46px; height: 46px; margin-top: -23px; border-radius: 50%; }
+#sp-lightbox .sp-iv-prev { left: 14px; }
+#sp-lightbox .sp-iv-next { right: 14px; }
+#sp-lightbox .sp-iv-nav:disabled { opacity: 0.25; cursor: default; }
+#sp-lightbox.sp-iv-touch .sp-iv-nav, #sp-lightbox.sp-iv-single .sp-iv-nav { display: none; }
+/* 选图面板小方块角上"放大看"的按钮 */
+.sp-iv-zoom { position: absolute; right: 3px; bottom: 3px; z-index: 2; width: 24px; height: 24px; padding: 0; border: none; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.62); color: #fff; cursor: zoom-in; }
+.sp-iv-zoom:hover { background: rgba(15, 23, 42, 0.85); }
+
+/* ─── 停止所有画图（12-19，lib/stop-draw.js）：状态栏里时间右边的小按钮，有图在画或排着才出来；等图的格子停了以后的样子 ─── */
+.sp-stopdraw {
+    position: absolute; top: 4px; left: 66px;   /* 时间右边；右边留出信号、电池、收起按钮 */
+    z-index: 1100;   /* 弹窗（1000）开着也点得到 */
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 24px; max-width: calc(100% - 172px); padding: 0 10px 0 7px; margin: 0;
+    border: none; border-radius: 12px;
+    background: #1f2937; color: #f8fafc;
+    font-size: 12px; font-weight: 600; line-height: 24px; white-space: nowrap; overflow: hidden;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.sp-stopdraw[hidden] { display: none; }
+.sp-stopdraw .sp-ico { flex-shrink: 0; color: #f87171; }
+.sp-stopdraw .sp-stopdraw-n { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sp-stopdraw:hover { background: #111827; }
+.sp-stopdraw:disabled { opacity: 0.7; cursor: default; }
+@media (max-width: 768px), (pointer: coarse) {
+    .sp-stopdraw { height: 28px; line-height: 28px; top: 2px; font-size: 13px; padding: 0 12px 0 9px; }
+}
+.phone-image-slot.phone-pic-stopped { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #475569; font-size: 13px; line-height: 1.4; cursor: pointer; overflow: hidden; }
+.phone-pic-stopped .sp-stop-go { margin-top: 0; padding: 4px 12px; font-size: 12px; white-space: nowrap; }
+/* 一帖好几张的小格子：只留图标和"点一下画" */
+.phone-img-grid-3 .phone-pic-stopped .sp-stop-t, .phone-img-grid-4 .phone-pic-stopped .sp-stop-t, .phone-img-grid-9 .phone-pic-stopped .sp-stop-t,
+.phone-img-grid-3 .phone-pic-stopped .sp-ico, .phone-img-grid-9 .phone-pic-stopped .sp-ico { display: none; }
+.phone-img-grid-3 .phone-pic-stopped .sp-stop-go, .phone-img-grid-9 .phone-pic-stopped .sp-stop-go { padding: 3px 8px; font-size: 11px; }
+/* 小格子右上角有"重新画"的圆按钮：把"点一下画"放到格子下边 */
+.phone-img-grid-3 .phone-image-slot.phone-pic-stopped, .phone-img-grid-4 .phone-image-slot.phone-pic-stopped, .phone-img-grid-9 .phone-image-slot.phone-pic-stopped { justify-content: flex-end; padding-bottom: 10px; }
+.phone-image-slot.phone-pic-stopped .sp-ico { color: #94a3b8; }
+
+/* 任务 10：联系人卡片上名字下面那一句（族裔 · 职业）。长的折成两行，折在"·"那里，不截掉 */
+.pp-sub.pp-tagline { white-space: normal; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.4; }
+.pp-sub.pp-tagline .pp-tg { white-space: nowrap; }
+
+/* 任务 9：匿名论坛"去码"开关（lib/dark-unmask.js）：标题栏上的小按钮；图上"正在去码""去不了码"的小标签 */
+.df-unmask-btn {
+    display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+    height: 26px; padding: 0 10px 0 8px; margin: 0;
+    border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 13px;
+    background: transparent; color: #cbd0d8;
+    font-size: 12px; line-height: 24px; white-space: nowrap; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.df-unmask-btn .sp-ico { flex-shrink: 0; }
+.df-unmask-btn.df-unmask-on { background: #f5f5f7; border-color: #f5f5f7; color: #16181d; font-weight: 600; }
+@media (max-width: 768px), (pointer: coarse) {
+    .df-unmask-btn { height: 32px; padding: 0 12px 0 10px; font-size: 13px; border-radius: 16px; }
+}
+.df-um-host { position: relative; }
+.df-um-chip {
+    position: absolute; left: 4px; right: 4px; bottom: 4px; z-index: 2;
+    padding: 2px 6px; border-radius: 6px;
+    background: rgba(15, 17, 22, 0.78); color: #f1f3f6;
+    font-size: 11px; line-height: 1.35; text-align: center;
+    pointer-events: none;
+}
+.df-um-chip.df-um-fail { background: rgba(120, 28, 28, 0.82); }
+
+/* ── 联系人名单按大家族分组、折叠；单选的下拉框换成按家族折叠的选人面板（lib/contact-groups.js，12-19）── */
+.cg-group { display: flex; flex-direction: column; }
+.cg-group[hidden] { display: none !important; }
+.cg-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; min-height: 40px; cursor: pointer; user-select: none; -webkit-user-select: none; font-size: 13px; color: #334155; border-radius: 10px; background: #eef2f8; -webkit-tap-highlight-color: transparent; }
+.cg-head:active { background: #e2e8f3; }
+.cg-head:focus-visible { outline: 2px solid #93b4f0; outline-offset: 1px; }
+.cg-arrow, .cg-ico { display: inline-flex; flex-shrink: 0; color: #64748b; }
+.cg-arrow { transition: transform 0.15s; }
+.cg-closed > .cg-head .cg-arrow { transform: rotate(-90deg); }
+.cg-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+.cg-count { flex-shrink: 0; font-size: 11px; color: #475569; background: #fff; border-radius: 9px; padding: 0 7px; line-height: 18px; }
+.cg-note { flex: 1; min-width: 0; font-size: 11px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cg-all { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12px; color: #2563eb; padding: 2px 2px 2px 6px; cursor: pointer; }
+.cg-all input { width: 18px; height: 18px; margin: 0; }
+.cg-body { display: flex; flex-direction: column; }
+.cg-closed > .cg-body { display: none; }
+.cg-closed.cg-search-open > .cg-body { display: flex; }
+/* 联系人页：组和组之间、行和行之间跟原来一样空 6px */
+.pp-list .cg-group, .pp-list .cg-body { gap: 6px; }
+.pp-list .cg-group + .cg-group { margin-top: 4px; }
+/* 弹窗里的勾选名单：标题行贴着上下的行 */
+.phone-member-list .cg-head, .phone-group-settings-members .cg-head { border-radius: 0; background: #f1f5f9; }
+.phone-member-list .cg-group + .cg-group, .phone-group-settings-members .cg-group + .cg-group { border-top: 1px solid #e5e7eb; }
+.phone-orphan-list .cg-group, .phone-orphan-list .cg-body, .phone-cw-list .cg-group, .phone-cw-list .cg-body { gap: 6px; }
+.sp-grp-add-list { margin-bottom: 8px; }
+
+/* 选人面板：按钮像原来的下拉框，点开在下面展开名单 */
+.cg-pick { display: flex; flex-direction: column; width: 100%; min-width: 0; }
+.cg-pick-btn { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 34px; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(143, 184, 237, 0.4); background: #fff; color: #1e293b; font-size: 13px; text-align: left; cursor: pointer; }
+.cg-pick-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cg-pick-btn .sp-ico { flex-shrink: 0; color: #64748b; transition: transform 0.15s; }
+.cg-pick.open .cg-pick-btn .sp-ico { transform: rotate(180deg); }
+.cg-pick-panel { display: none; margin-top: 6px; max-height: 46vh; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; padding: 4px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.cg-pick.open .cg-pick-panel { display: flex; flex-direction: column; gap: 2px; }
+.cg-pick-panel .cg-group { margin-top: 2px; }
+.cg-pick-panel .cg-head { min-height: 36px; padding: 6px 8px; background: #f1f5f9; }
+.cg-pick-hint { font-size: 11.5px; line-height: 1.5; color: #64748b; padding: 4px 6px 6px; }
+.cg-opt { display: flex; align-items: baseline; gap: 6px; width: 100%; min-height: 40px; padding: 9px 10px 9px 30px; border: none; border-radius: 8px; background: transparent; color: #1e293b; font-size: 13.5px; text-align: left; cursor: pointer; }
+.cg-pick-panel > .cg-opt { padding-left: 10px; }
+.cg-opt small { font-size: 11px; color: #64748b; }
+.cg-opt:active { background: #eef2f8; }
+.cg-opt.on { background: #e0ecff; color: #1d4ed8; font-weight: 600; }
+.cg-opt-off { color: #94a3b8; cursor: default; }
+.sp-pk-album .cg-pick { flex: 1 1 100%; }
+@media (max-width: 600px), (pointer: coarse) {
+    .cg-head { min-height: 44px; font-size: 14px; }
+    .cg-pick-btn { min-height: 42px; font-size: 15px; padding: 8px 12px; }
+    .cg-opt { min-height: 44px; font-size: 15px; }
+}
+/* 匿名论坛整页是深色的 */
+.df-toolbar .cg-pick { flex: 1; min-width: 0; }
+.df-toolbar:has(.cg-pick.open) { align-items: flex-start; }
+.df-toolbar .cg-pick-btn { border-radius: 18px; min-height: 36px; padding-left: 12px; }
+.df-wrap .cg-pick-btn { background: #2a2e37; color: #eef0f4; border-color: #3a3f4b; }
+.df-wrap .cg-pick-panel { background: #1f2229; border-color: #3a3f4b; }
+.df-wrap .cg-head, .df-wrap .cg-pick-panel .cg-head { background: #2a2e37; color: #e5e7eb; }
+.df-wrap .cg-head:active { background: #333844; }
+.df-wrap .cg-arrow, .df-wrap .cg-ico, .df-wrap .cg-note, .df-wrap .cg-pick-hint, .df-wrap .cg-opt small, .df-wrap .cg-pick-btn .sp-ico { color: #9aa2b1; }
+.df-wrap .cg-count { background: #16181d; color: #c3c8d2; }
+.df-wrap .cg-opt { color: #e5e7eb; }
+.df-wrap .cg-opt:active { background: #2f3440; }
+.df-wrap .cg-opt.on { background: rgba(124, 58, 237, 0.3); color: #efe6ff; }
+.df-wrap .cg-opt-off { color: #6b7280; }

@@ -31,17 +31,22 @@ import { renderMoments, bindMomentsHandlers, setMomentsView as momentsSetView } 
 import { generateContactMoments, generateMomentReplies } from './lib/moments-api.js';
 import { generateFeedReplies } from './lib/feed-reply.js';
 import { renderDarkForum, bindDarkForumHandlers, setDarkView, getDarkDetailId, setDarkMeta, getDarkMeta, USER_SHOTS } from './lib/apps/darkforum.js';
-import { findForumEntry, generateDarkPost, generateDarkUserReplies, generateDarkCommentReplies, generateDarkFollowup, buildDarkPicTag, pickShotSet } from './lib/darkforum-api.js';
+import { findForumEntry, generateDarkPost, generateDarkUserReplies, generateDarkCommentReplies, generateDarkFollowup, buildDarkPicTag, pickShotSet, DARK_SET_SIZE } from './lib/darkforum-api.js';
 import * as Social from './lib/social.js';
 import * as Journal from './lib/journal.js';
+import * as DarkSeries from './lib/dark-series.js';
+import * as Unmask from './lib/dark-unmask.js';
 import { renderXHS, bindXHSHandlers, getActiveView as xhsView, getActiveDetailId as xhsDetailId, setView as xhsSetView, TAGS as XHS_TAGS } from './lib/apps/xhs.js';
 import { renderSettings, bindSettingsHandlers, entryToContact, partitionContacts, setShowAllContactsFlag } from './lib/apps/settings.js';
 import { getActiveBookNames } from './lib/worldbook.js';
 import { escapeHtml, readPostImages } from './lib/util.js';
 import { cut, wellFormed } from './lib/text-safe.js';
 import { postHeat } from './lib/oily-netizen.js';
+import { openImageViewer, viewerScopeFor, postImageUrls, bindPanelZoom } from './lib/image-viewer.js';
 
 import { icon } from './lib/icons.js';
+import { groupContacts, renderGrouped, renderPick } from './lib/contact-groups.js';
+import { mountStopDrawButton, picStopped, showPicStopped } from './lib/stop-draw.js';
 const EXT = 'smart-phone';
 
 const IS_TOUCH_DEVICE = ('ontouchstart' in window) || /Android|iPhone|iPod/i.test(navigator.userAgent);
@@ -352,6 +357,8 @@ function injectPhoneShell() {
     bindGlobalEventDelegation(); // Phase B — long-press / click / selection toolbar
     // 图片加载失败不冒泡，要在捕获阶段接（电脑上的图删了、手机里还记着地址的兜底，见 onPhoneImgError）
     phoneRoot.addEventListener('error', onPhoneImgError, true);
+    // 匿名论坛的"去码"开关：标题栏上的按钮、图一出现就换成没黑条的那份（lib/dark-unmask.js）
+    Unmask.install(phoneRoot, () => getContext().chatId || 'default');
     try { State.migrateRefLocks(); } catch (e) { console.warn('[smart-phone] 形象锁定的老数据没搬成', e); }
 
     $('.smart-phone-tab').on('click', (e) => {
@@ -369,6 +376,12 @@ function injectPhoneShell() {
     $('.smart-phone-close').on('click', closePhone);
 
     makeFrameDraggable(phoneRoot.querySelector('.smart-phone-frame'), phoneRoot);
+    // 停止所有画图的小按钮（lib/stop-draw.js）：停完了把一键抽形象那一轮也收掉
+    mountStopDrawButton(phoneRoot.querySelector('.smart-phone-frame'), {
+        onStopped: () => { if (batchRefRun) batchRefRun.stop = true; },
+        // 一键抽形象一个画完才排下一个：后面还没轮到的人也算进"还剩几张"
+        extraCount: () => (batchRefRun?.running && !batchRefRun.stop ? Math.max(0, batchRefRun.total - batchRefRun.done - 1) : 0),
+    });
 
     rerender();
     autoLinkAndRefresh();
@@ -653,7 +666,7 @@ async function rerender() {
                         inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); inp.blur(); } });
                     });
                     scope.querySelectorAll('.phone-contact-ref[src]').forEach((img) => {
-                        img.addEventListener('click', () => window.open(img.src, '_blank'));
+                        img.addEventListener('click', () => openImageLightbox(img.src));      // 人设图：就这一张
                     });
                     scope.querySelectorAll('.phone-gen-appearance').forEach((btn) => {
                         btn.addEventListener('click', () => handleGenerateAppearance(btn.dataset.name, btn));
@@ -1055,6 +1068,8 @@ async function onPromptReady(eventData) {
     const IMAGE_REQUEST_RE = new RegExp(
         '(?:'
         + '照片|相片|图片|图像|拍照|拍张|拍个|拍组|拍.{0,5}张|拍.{0,5}相'
+        // 12-19 "拍你挨操的样子发我""拍你含着鸡巴的样子"原来不算要图：这一回合按"默认不出图"组的提示词，她还是发了图，配的字照平常聊天写
+        + '|拍下来|拍给我|拍了发|拍(?:你|她|自己).{0,12}(?:样子|发我|给我)|录(?:一段|个|下来)'
         + '|拍腿|拍奶|拍胸|拍屁股|拍小穴|拍逼|拍阴|拍脚|拍脸|拍全身|拍背|拍脖|拍肩|拍腰|拍上半身|拍下半身'
         + '|发图|发照|发张|发一张|发几张|发个图|发一组|发自拍|发个|发组'
         + '|看看你|看看她|看看妈|看看姐|看看你的|看看她的|看看妈的|看看姐的'
@@ -1146,7 +1161,7 @@ async function onPromptReady(eventData) {
                 floors: ctx0.chat || [], currentIdx: u.idx, request: u.mes,
                 head: LiveStyle.phoneHead({ userName: userName || '他' }),
                 cast, protocol: styleRule,
-                style: LiveStyle.styleForTurn(req.kind, req.platform || '', { userName: userName || '他', count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '' }),
+                style: LiveStyle.styleForTurn(req.kind, req.platform || '', { userName: userName || '他', count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '', picTurn: isImageRequest && !isForwardTurn, said: lastUserSaid || req.text || '' }),
                 currentTid: currentThread || '__global__', currentGroupName: curGroup?.name || '', userName,
                 // 让网友发帖的那一回合也一样：正文、别的对话不给她看（原来只管私聊）
                 outsider: (req.kind === 'sms' || req.kind === 'post') && !!State.findContact(req.target || currentThread || '')?.net,
@@ -2499,6 +2514,11 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
  * @param {number[]} [o.msgIdx] 那个对话里第几条消息
  * @param {string[]} [o.imageUrls] 多选里选中的照片
  */
+/** 选人面板（contact-groups.js 的 renderPick，按大家族折叠）里的一项：名字 → { value, label, contact }。 */
+function pickItem(n, label = n, data) {
+    return { value: n, label, contact: State.findContact(n) || { name: n }, ...(data ? { data } : {}) };
+}
+
 function openRelayModal({ fromThread, msgIdx = [], imageUrls = [] }) {
     if (document.getElementById('sp-relay-modal') || !fromThread) return;
     const ctx = getContext();
@@ -2542,7 +2562,7 @@ function openRelayModal({ fromThread, msgIdx = [], imageUrls = [] }) {
                     ${nImg ? `<div class="pf-images">${items.filter(it => it.kind === 'image').slice(0, 6).map(it => `<div class="pf-img-cell"><img src="${escapeHtml(it.url)}"></div>`).join('')}</div>` : ''}
                 </div>
                 <div class="pf-cmd-section-label">转给谁</div>
-                <select id="sp-relay-who" class="phone-select">${names.map(n => { const c = State.findContact(n); return `<option value="${escapeHtml(n)}">${escapeHtml(n)}${c?.net ? '（网友）' : ''}${active.has(n) ? ' · 聊过' : ''}</option>`; }).join('')}</select>
+                ${renderPick({ id: 'sp-relay-who', scope: 'pick-relay', selected: names[0], people: names.map(n => pickItem(n, `${n}${State.findContact(n)?.net ? '（网友）' : ''}${active.has(n) ? ' · 聊过' : ''}`)) })}
                 <div class="pf-cmd-section-label">留言（可以不写）</div>
                 <textarea id="sp-relay-text" class="pf-textarea" rows="2" maxlength="200" placeholder="比如：你看她发的这个"></textarea>
             </div>
@@ -2725,6 +2745,7 @@ function autoLinkPeople() {
                         old.cards[curCard] = {
                             title: old.title, note: old.note, sourceHash: old.sourceHash, worldbookUid: old.worldbookUid,
                             hasDraw: old.hasDraw, auto: old.auto, anchor: old.anchor, rawContent: old.rawContent,
+                            family: old.family, familyRank: old.familyRank, familyNote: old.familyNote,
                         };
                         const mine = old.cards[p.bookName];
                         delete old.cards[p.bookName];
@@ -2743,6 +2764,12 @@ function autoLinkPeople() {
                     if (firstAuto || old.title !== p.title || old.hasDraw !== p.hasDraw || old.worldbookUid !== p.uid) changed = true;
                     old.auto = true;
                     old.title = p.title;
+                    // 卡片上那一句（族裔 · 职业）：每回读卡都重算，老联系人不用重新导入就换成新的
+                    if ((old.tagline || '') !== (fresh.tagline || '')) { old.tagline = fresh.tagline || ''; changed = true; }
+                    // 属于哪个大家族（联系人列表按它分组折叠）：每回读卡都重算
+                    if ((old.family || '') !== fresh.family || (old.familyRank ?? null) !== fresh.familyRank || (old.familyNote || '') !== fresh.familyNote) {
+                        old.family = fresh.family; old.familyRank = fresh.familyRank; old.familyNote = fresh.familyNote; changed = true;
+                    }
                     old.hasDraw = p.hasDraw;
                     old.note = fresh.note;
                     old.worldbookUid = p.uid;
@@ -3168,13 +3195,14 @@ async function handleDarkRefresh(wantWoman = '') {
     try {
         const forum = await darkForumEntry();
         const posts = darkPosts(chatId);
-        // 点名看她：她已经有帖子了，这回刷到的是同一个楼主跟她的下一回
-        const earlier = wantWoman ? posts.filter(p => p.kind === 'npc' && p.woman === wantWoman) : [];
+        // 这回刷谁：点名的就是她；没点名的，一半的时候刷到某个楼主跟她的下一回（规矩见 lib/dark-series.js）
+        const cs = State.getChatState(chatId);
+        const recent = posts.filter(p => p.kind === 'npc').slice(-4).reverse();
+        const target = DarkSeries.pickDarkTarget({ women, cs, wantWoman, lastWoman: recent[0]?.woman || '' });
         const post = await generateDarkPost({
-            women, userName: ctx?.name1 || '他', forum, wantWoman, earlier,
-            recent: posts.filter(p => p.kind === 'npc').slice(-4).reverse(),
+            women, userName: ctx?.name1 || '他', forum, wantWoman: target.name, earlier: target.earlier, line: target.line, recent,
         });
-        if (post) { posts.push(post); State.save(); }
+        if (post) { posts.push(post); DarkSeries.recordDarkRound(cs, post); State.save(); }
         else toastr.warning('这回没刷出来（看看手机 API 设置，或者再点一次）');
     } catch (e) {
         console.error('[smart-phone 匿名论坛]', e);
@@ -3194,7 +3222,7 @@ async function handleDarkSubmit({ nick, title, body, woman, mode, shot, showFace
     const id = `dark_user_${Date.now()}`;
     const now = new Date();
     const s = USER_SHOTS.find(x => x.id === shot) || USER_SHOTS[0];
-    const picked = composeImages.dark.slice(0, 9);
+    const picked = composeImages.dark.slice(0, 12);
     const post = {
         id, kind: 'user', from: 'user', author: myNick,
         title: title || body.slice(0, 20), content: body,
@@ -3208,7 +3236,7 @@ async function handleDarkSubmit({ nick, title, body, woman, mode, shot, showFace
         // 原来"什么照片"那一栏停在"一套 4 张"上时，选的图会被丢掉、另画一套新的（12-18 改）。
         post.shot = '';
         post.images = picked;
-        post.photoNote = imageNote(chatId, picked);
+        post.photoNote = imageNote(chatId, picked, DARK_SET_SIZE);
         if (!post.woman) post.woman = Social.picAttr(picked.find(x => /^<pic/i.test(x)) || picTagOfUrl(chatId, picked[0]) || '', 'SUBJECT');
         // 从聊天里勾图发过来的：没在"发谁"那一栏选人，照片里是谁是从图上认的。帖子是哪一种也跟着定下来
         // （原来这种帖 mode 是空的，回帖的人被告知"一个男人发帖问大家话"，对着照片说不到点上）
@@ -3311,6 +3339,8 @@ function handleDarkClear() {
     const n = darkPosts(chatId).length;
     if (!n) return;
     if (!window.confirm(`清空这个论坛里的 ${n} 帖？（图片文件用"一键清图"删）`)) return;
+    // 回数不清：每条线把前几回写成摘要留着，下一帖接着往下走
+    DarkSeries.keepRecaps(State.getChatState(chatId));
     State.getChatState(chatId).darkForum = [];
     State.save();
     rerender();
@@ -3342,8 +3372,8 @@ function picTagOfUrl(chatId, url) {
     return tag;
 }
 /** 一组图里是什么，写成一句话给回帖的模型看。 */
-function imageNote(chatId, images) {
-    return Social.describeImages(images, (u) => picTagOfUrl(chatId, u));
+function imageNote(chatId, images, max) {
+    return Social.describeImages(images, (u) => picTagOfUrl(chatId, u), max);
 }
 /** 这个聊天里她们发过、已经画出来的图：[{url, from}]，新的在前。 */
 function allChatImages(chatId) {
@@ -3377,6 +3407,8 @@ const ALBUM_KINDS = [
     ['private', '私房（内衣、撩人的、脱光的）'],
     ['sex', '亲热（跟你做的时候拍的、事后的）'],
     ['mast', '自慰（她自己玩的时候拍的、玩完以后的）'],
+    ['expose', '在外面（你在旁边掀她裙子、在外面做、当着一堆人露）'],
+    ['sm', '调教（电击、全裸土下座）'],
 ];
 /** 小方块：地址是图，pic 标签是一行字（发出去才画）。 */
 function thumbHTML(item, i, { remove = true } = {}) {
@@ -3425,7 +3457,7 @@ function openImagePicker({ max = 8, initial = [], title = '选图', onDone }) {
                 <div class="pf-cmd-section-label">相册：挑一个人，挑一种照片和张数，发出去的时候现拍</div>
                 ${people.length ? `
                 <div class="sp-pk-album">
-                    <select id="sp-pk-who" class="phone-select">${people.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('')}</select>
+                    ${renderPick({ id: 'sp-pk-who', scope: 'pick-album', people: people.map(n => pickItem(n)) })}
                     <select id="sp-pk-kind" class="phone-select">${ALBUM_KINDS.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select>
                     <select id="sp-pk-n" class="phone-select">${[1, 2, 3, 4, 5, 6, 7, 8].filter(n => n <= max).map(n => `<option value="${n}"${n === Math.min(3, max) ? ' selected' : ''}>${n} 张</option>`).join('')}</select>
                     <button type="button" id="sp-pk-add" class="phone-btn">${icon('plus', 14)} 加进来</button>
@@ -3437,6 +3469,7 @@ function openImagePicker({ max = 8, initial = [], title = '选图', onDone }) {
             </div>
         </div>`;
     getModalContainer().appendChild(modal);
+    bindPanelZoom(modal, '.sp-pk-chat', viewerOpts());      // 小方块角上"放大看"：在大图里翻这个面板里的图
     const close = () => modal.remove();
     modal.querySelectorAll('.sp-pk-chat').forEach(cell => cell.addEventListener('click', () => {
         const url = cell.dataset.url;
@@ -3477,7 +3510,7 @@ function paintComposeRows(screen) {
     screen.querySelectorAll('.sp-img-row').forEach((row) => {
         const pf = row.dataset.platform;
         const list = composeImages[pf] || [];
-        const max = pf === 'dark' ? 9 : 8;
+        const max = pf === 'dark' ? 12 : 8;
         row.innerHTML = `
             <div class="sp-img-head">
                 <span>配图${list.length ? `（${list.length} 张）` : ''}</span>
@@ -3785,17 +3818,18 @@ function openShowToHerModal(platform, postId, fixedTarget = '') {
             ? `照片里的人就是 ${v}：拿给她本人看，看她怎么找补。`
             : `照片里不是 ${v}：让她看看，听她怎么说。`;
     };
-    const opt = (n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}${State.findContact(n)?.net ? '（网友）' : ''}${n === subject ? '（照片里的就是她）' : ''}</option>`;
     modal.innerHTML = `
         <div class="phone-forward-card">
             <div class="phone-forward-header"><span>把这一帖转发到聊天</span><button type="button" class="phone-forward-close">${icon('close', 18)}</button></div>
             <div class="phone-forward-body">
                 <div class="sp-show-post"><b>${escapeHtml(post.title || '')}</b><br>${escapeHtml(String(post.content || post.body || '').slice(0, 90))}</div>
                 <div class="pf-cmd-section-label">转给谁（一个人，或者一个群）</div>
-                <select id="sp-show-who" class="phone-select">
-                    ${groups.length ? `<optgroup label="群聊">${groups.map(({ g, has }) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}（群，${groupMembersHere(g, chatId).length} 人）${has ? `· ${escapeHtml(subject)}在里面` : ''}</option>`).join('')}</optgroup>` : ''}
-                    ${list.length ? `<optgroup label="联系人">${list.map(opt).join('')}</optgroup>` : ''}
-                </select>
+                ${renderPick({
+                    id: 'sp-show-who', scope: 'pick-show',
+                    selected: subject && list.includes(subject) ? subject : (list[0] || groups[0]?.g.id || ''),
+                    extra: groups.length ? [{ key: 'groups', title: '群聊', items: groups.map(({ g, has }) => ({ value: g.id, label: `${g.name}（群，${groupMembersHere(g, chatId).length} 人）${has ? `· ${subject}在里面` : ''}` })) }] : [],
+                    people: list.map(n => pickItem(n, `${n}${State.findContact(n)?.net ? '（网友）' : ''}${n === subject ? '（照片里的就是她）' : ''}`)),
+                })}
                 <div id="sp-show-hint" class="sp-show-hint"></div>
                 <div class="pf-cmd-section-label">跟她（她们）说什么</div>
                 <textarea id="sp-show-text" class="pf-textarea" rows="3" maxlength="200"></textarea>
@@ -3941,7 +3975,7 @@ async function repostTo({ chatId, from, to, post, text, byHer, author }) {
     const ctx = getContext();
     const userName = ctx?.name1 || '我';
     // 图原样带过去：已经画出来的带地址（不重画），还没画的带标签
-    const images = readPostImages(post).map(x => (/^<pic/i.test(String(x).trim()) ? (State.getPicUrl(chatId, x) || (typeof picUrlCache.get(x) === 'string' ? picUrlCache.get(x) : x)) : x)).slice(0, 9);
+    const images = readPostImages(post).map(x => (/^<pic/i.test(String(x).trim()) ? (State.getPicUrl(chatId, x) || (typeof picUrlCache.get(x) === 'string' ? picUrlCache.get(x) : x)) : x)).slice(0, to === 'dark' ? DARK_SET_SIZE : 9);
     const title = post.title || '';
     const body = text || post.content || post.body || '';
     const note = post.photoNote || imageNote(chatId, readPostImages(post));
@@ -4313,6 +4347,8 @@ async function handleBatchGenRef(mode = 'fill') {
                     if (nm && !nm.querySelector('.pp-state:not(.pp-net)')) nm.insertAdjacentHTML('beforeend', State.findContact(name)?.anchor?.locked ? '<span class="pp-state pp-ok">形象已定</span>' : '<span class="pp-state pp-try">形象待定</span>');
                 }
             } catch (err) {
+                // 点了"停止所有画图"：这个人回到没抽的样子（换一张的留着原来那张），这一轮到此为止
+                if (err?.stopped) { why = '已停下'; break; }
                 if (err?.modelSwitched || modelNow() !== model) {
                     // 画到一半换了模型：这个人不算没画出来，下一圈开头按新模型的情况决定排不排回去
                     continue;
@@ -4353,9 +4389,10 @@ async function handleGenRef(name, btn) {
         rerender();
         toastr.success(State.findContact(name)?.anchor?.locked ? `${name} 的形象照原样重画好了，还是定下来的` : `${name} 的形象抽好了，满意就点「就用这张」`);
     } catch (err) {
+        if (btn) { btn.textContent = origText; btn.disabled = false; }
+        if (err?.stopped) return;      // 点了"停止所有画图"：按钮回到没抽的样子，提示画图插件那边给了
         console.error(err);
         toastr.error(`生成失败: ${err.message || err}`);
-        if (btn) { btn.textContent = origText; btn.disabled = false; }
     }
 }
 
@@ -4760,7 +4797,7 @@ function openBatchAssignOrphansModal() {
     const knownBooks = getKnownBookNames();
     if (knownBooks.length === 0) { toastr.warning('没有已知的世界书 — 先激活一本世界书'); return; }
 
-    const rows = orphans.map((c) => `
+    const rows = renderGrouped(groupContacts(orphans), (c) => `
         <div class="phone-orphan-row" data-name="${escapeHtml(c.name)}">
             <input type="checkbox" class="phone-orphan-check" data-name="${escapeHtml(c.name)}">
             <span class="phone-orphan-name">${escapeHtml(c.name)}</span>
@@ -4769,7 +4806,7 @@ function openBatchAssignOrphansModal() {
                 ${knownBooks.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('')}
             </select>
         </div>
-    `).join('');
+    `, { scope: 'orphans', selectAll: true });
 
     const body = `
         <p class="phone-settings-hint">勾选并选目的地世界书，可逐条不同选择，也可批量统一分配。</p>
@@ -4936,7 +4973,7 @@ function openImportFromOtherWorldModal() {
     });
     if (candidates.length === 0) { toastr.info('其他世界没有可引入的联系人'); return; }
 
-    const rows = candidates.map((c) => {
+    const rows = renderGrouped(groupContacts(candidates), (c) => {
         const sb = Array.isArray(c.sourceBook) ? c.sourceBook : (c.sourceBook ? [c.sourceBook] : []);
         return `
         <label class="phone-cw-row">
@@ -4944,7 +4981,7 @@ function openImportFromOtherWorldModal() {
             <span class="phone-cw-name">${escapeHtml(c.name)}</span>
             <span class="phone-cw-source">${icon('book', 13)} ${escapeHtml(sb.join(' / '))}</span>
         </label>`;
-    }).join('');
+    }, { scope: 'import-other', selectAll: true });
 
     const body = `
         <p class="phone-settings-hint">勾选要引入到当前世界（${escapeHtml(activeBooks.join(' / '))}）的联系人。anchor 数据共享，不会重新生成。</p>
@@ -5218,47 +5255,46 @@ async function handleComfyuiTest() {
 // Image slot dispatch
 // ─────────────────────────────────────────────────────────────────────────
 
-function openImageLightbox(src) {
-    if (document.getElementById('sp-lightbox')) return;
-    const overlay = document.createElement('div');
-    overlay.id = 'sp-lightbox';
-    // v0.14.8 fix（Android 单击放大不生效）：
-    // ST 移动端给 <html> 加了 transform → <html> 成为 fixed 后代的 containing block，
-    // 而 <html> 高度被坍塌成 0（同 fixMobileShellPos 处的注释）→ width/height: 100% 的
-    // fixed overlay 会被解释成 0×0 完全看不见，看起来"点了没反应"。
-    // 解法照搬 fixMobileShellPos：用 visualViewport 像素值显式撑开。
-    const setOverlaySize = () => {
-        const vw = window.visualViewport ? window.visualViewport.width  : window.innerWidth;
-        const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-        overlay.style.setProperty('width',  vw + 'px', 'important');
-        overlay.style.setProperty('height', vh + 'px', 'important');
-    };
-    overlay.setAttribute('style', [
-        'position: fixed !important',
-        'top: 0 !important', 'left: 0 !important',
-        'background: rgba(0,0,0,0.92) !important',
-        'z-index: 2147483645 !important',
-        'display: flex !important',
-        'align-items: center !important',
-        'justify-content: center !important',
-        'cursor: zoom-out !important',
-        'touch-action: pinch-zoom !important',
-    ].join('; '));
-    setOverlaySize();
-    const img = document.createElement('img');
-    img.src = src;
-    img.setAttribute('style', 'max-width:100%;max-height:100%;object-fit:contain;touch-action:pinch-zoom');
-    overlay.appendChild(img);
-    // 旋转 / 地址栏收起 / 软键盘弹出都会改 viewport，跟随更新尺寸
-    const onResize = () => setOverlaySize();
-    window.visualViewport?.addEventListener('resize', onResize);
-    window.addEventListener('resize', onResize);
-    overlay.addEventListener('click', () => {
-        window.visualViewport?.removeEventListener('resize', onResize);
-        window.removeEventListener('resize', onResize);
-        overlay.remove();
-    });
-    (document.documentElement || document.body).appendChild(overlay);
+/**
+ * 看大图（0.24 起是 lib/image-viewer.js：左右滑着看）。
+ * 给了点的那张图（fromImg）：范围是它所在的对话 / 那一帖；只给地址：就看这一张。
+ * （v0.14.8 那个"ST 手机版 fixed 撑不开"的修法搬进了 image-viewer.js。）
+ */
+function openImageLightbox(src, fromImg = null) {
+    const scope = fromImg ? viewerScopeFor(fromImg, { postImages: viewerPostImages }) : { urls: [src], index: 0 };
+    openImageViewer(scope.urls.length ? scope.urls : [src], scope.index, viewerOpts());
+}
+
+function viewerOpts() {
+    return { touch: IS_TOUCH_DEVICE, useHistory: IS_TOUCH_DEVICE, describeError: viewerErrorText };
+}
+
+/** 大图里一张图加载不出来：跟 onPhoneImgError 一样先问电脑，按结果写一句。 */
+async function viewerErrorText(url) {
+    if (!State.isComfyViewUrl(url)) return '这张图看不了';
+    const st = await probeImage(url);
+    if (st === 'gone') return '这张图在电脑上已经删了\n回到原来那张图那里，点一下可以重新画';
+    if (st === 'offline') return '连不上电脑上的画图服务，这张图暂时看不了';
+    return '这张图看不了';
+}
+
+/** 列表上的帖子卡片（小红书封面之类）：这一帖记录里所有已经有地址的图，不跨帖。 */
+function viewerPostImages(card) {
+    const postId = card?.dataset?.postid;
+    if (!postId) return [];
+    const chatId = getContext().chatId || 'default';
+    const cs = State.getChatState(chatId);
+    const list = { xhs: cs.xhs, forum: cs.forum, darkforum: cs.darkForum, moments: cs.moments }[currentApp];
+    const post = Array.isArray(list) ? list.find((p) => p.id === postId) : null;
+    return postImageUrls(post, (e) => {
+        const s = typeof e === 'string' ? e.trim() : '';
+        if (!s) return null;
+        if (/^<pic\b/i.test(s)) {
+            const c = picUrlCache.get(s);
+            return typeof c === 'string' ? c : (State.getPicUrl(chatId, s) || null);
+        }
+        return /^(https?:\/\/|data:image\/|\/)/i.test(s) ? s : null;
+    }).map((u) => (currentApp === 'darkforum' ? Unmask.shownUrl(chatId, u) : u));   // 暗格开着去码：看没黑条的那份
 }
 
 // attachPicClick removed — click handling unified into phoneRoot delegation (see bindGlobalEventDelegation).
@@ -5511,7 +5547,7 @@ function bindGlobalEventDelegation() {
             const cell = e.target.closest && e.target.closest('.phone-img-cell');
             if (cell) img = cell.querySelector('img.phone-pic');
         }
-        if (img && img.src) openImageLightbox(img.src);
+        if (img && img.src) openImageLightbox(img.src, img);
     });
 
     // Selection toolbar controls
@@ -5549,7 +5585,7 @@ function bindGlobalEventDelegation() {
 
 /** 带着聊天里选中的图进匿名论坛的发帖页："发谁"先选成这个对话的人，配图就是这几张（已经画好的，不重画）。 */
 function openDarkComposeWith(who, urls) {
-    composeImages.dark = [...urls].slice(0, 9);
+    composeImages.dark = [...urls].slice(0, 12);
     currentApp = 'darkforum';
     currentThread = null;
     setDarkView('compose');
@@ -5559,7 +5595,7 @@ function openDarkComposeWith(who, urls) {
         sel.value = who;
         sel.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    if (urls.length > 9) toastr.info('匿名论坛一帖最多 9 张，取了前 9 张');
+    if (urls.length > 12) toastr.info('匿名论坛一帖最多 12 张，取了前 12 张');
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -5762,12 +5798,19 @@ function openCommandPostModal(targetName, preselected = []) {
                 syncShotRow();
             });
         });
+        bindPanelZoom(modal, '.pf-cmd-img-cell', viewerOpts());      // 小方块角上"放大看"
     }
     // 一张都不勾时：她照他写的新拍几张（12-19 用户："没有选中任何图片的情况下根据user描述生成图片，3/6/9张"）
     let shotCount = 3;
     function syncShotRow() {
         const row = modal.querySelector('#pf-cmd-shot-row');
         if (row) row.hidden = pickedImages.size > 0;
+        // 匿名论坛一律 12 张（12-19 用户："暗格的帖子每贴一律起始12张图"），不给选张数
+        const dark = selectedPlatform === '匿名论坛';
+        const chips = modal.querySelector('#pf-cmd-shot-row .pf-chip-row');
+        if (chips) chips.style.display = dark ? 'none' : '';
+        const darkN = modal.querySelector('#pf-cmd-dark-n');
+        if (darkN) darkN.style.display = dark ? '' : 'none';
         const lbl = modal.querySelector('#pf-cmd-picked-note');
         if (lbl) lbl.textContent = pickedImages.size ? `勾了 ${pickedImages.size} 张：她就发这几张，不另拍` : '';
     }
@@ -5781,7 +5824,7 @@ function openCommandPostModal(targetName, preselected = []) {
             </div>
             <div class="phone-forward-body">
                 ${posters.length > 1 ? `<div class="pf-cmd-section-label">让谁发</div>
-                <select id="pf-cmd-who" class="phone-select">${posters.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}${State.findContact(n)?.net ? '（网友）' : ''}</option>`).join('')}</select>` : ''}
+                ${renderPick({ id: 'pf-cmd-who', scope: 'pick-cmdpost', people: posters.map(n => pickItem(n, `${n}${State.findContact(n)?.net ? '（网友）' : ''}`)) })}` : ''}
                 <div class="pf-cmd-section-label">发到哪儿</div>
                 <div class="pf-cmd-platform-row">
                     <button type="button" class="pf-chip selected" data-platform="朋友圈">朋友圈</button>
@@ -5796,6 +5839,7 @@ function openCommandPostModal(targetName, preselected = []) {
                 <div id="pf-cmd-shot-row" class="sp-cmd-shots">
                     <span>一张图都不勾：她照你写的新拍</span>
                     <div class="pf-chip-row">${[1, 3, 6, 9].map(n => `<button type="button" class="pf-chip sp-cmd-n${n === 3 ? ' selected' : ''}" data-n="${n}">${n} 张</button>`).join('')}</div>
+                    <b id="pf-cmd-dark-n" style="display:none">发到${escapeHtml(darkName)}的一律拍 ${DARK_SET_SIZE} 张</b>
                 </div>
                 <div class="pf-cmd-section-label">附图（可以不勾）：点一下勾上聊天里的图，她就发这几张 <b id="pf-cmd-picked-note"></b></div>
                 <div id="pf-cmd-image-area">${imagePickerHTML()}</div>
@@ -5829,6 +5873,7 @@ function openCommandPostModal(targetName, preselected = []) {
             chip.classList.add('selected');
             selectedPlatform = chip.dataset.platform;
             modal.querySelector('#pf-cmd-dark-note').hidden = selectedPlatform !== '匿名论坛';
+            syncShotRow();
         });
     });
 
@@ -5840,7 +5885,7 @@ function openCommandPostModal(targetName, preselected = []) {
         if (!instruction) { toastr.warning('写一句要她发什么'); return; }
         const imageUrls = [...pickedImages];
         close();
-        await submitCommandPost({ targetName, platform: selectedPlatform, instruction, imageUrls, shotCount: imageUrls.length ? 0 : shotCount });
+        await submitCommandPost({ targetName, platform: selectedPlatform, instruction, imageUrls, shotCount: imageUrls.length ? 0 : (selectedPlatform === '匿名论坛' ? DARK_SET_SIZE : shotCount) });
     });
 }
 
@@ -5868,7 +5913,7 @@ async function submitDarkCommandPost({ chatId, targetName, instruction, imageUrl
     const userName = ctx?.name1 || '他';
     const forum = await darkForumEntry();
     const woman = darkWomanInfo(chatId, targetName);
-    const photoNote = imageUrls.length ? imageNote(chatId, imageUrls) : '';
+    const photoNote = imageUrls.length ? imageNote(chatId, imageUrls, DARK_SET_SIZE) : '';
     const heat = postHeat({ photoNote, content: instruction }) || 'spicy';
     const posts = darkPosts(chatId);
     const usedNames = posts.slice(-3).flatMap(p => [p.author, ...(p.replies || []).map(r => r.author)]).filter(Boolean);
@@ -5919,7 +5964,7 @@ async function submitCommandPost({ targetName, platform, instruction, imageUrls,
                 const sh = Social.SELF_SHOTS[Math.floor(Math.random() * Social.SELF_SHOTS.length)];
                 imageUrls = [Social.buildPicTag({ subject: targetName, outfit: sh.outfit, pose: sh.pose, zh: sh.zh, tags: sh.tags, n: `cmd_${stamp}_0`, hide: 'bar' })];
             } else {
-                const set = pickShotSet(shotCount <= 4 ? 4 : shotCount, darkPosts(chatId).slice(-2).flatMap(p => p.shots || []), { showFace: false });
+                const set = pickShotSet(DARK_SET_SIZE, darkPosts(chatId).slice(-2).flatMap(p => p.shots || []), { showFace: false });
                 // 套图头一张是"没发觉时被拍的"，她自己发的帖对不上：换成她自己对镜拍的一张
                 const sh0 = Social.SELF_SHOTS[Math.floor(Math.random() * Social.SELF_SHOTS.length)];
                 imageUrls = [
@@ -6066,6 +6111,10 @@ function triggerPicSlots(screen) {
             return;
         }
 
+        // 点过"停止所有画图"的这张：重画界面时不自己画起来，等点一下（lib/stop-draw.js）
+        const stoppedHere = () => { picStartedAt.delete(picTag); showPicStopped(slot, () => triggerPicSlots(slot.closest('#smart-phone-screen') || screen)); };
+        if (picStopped.has(picTag) && !(cached instanceof Promise)) { stoppedHere(); return; }
+
         // In-flight Promise — await the same request instead of firing a duplicate
         if (cached instanceof Promise) {
             const stop = showPicWorking(slot, picTag);
@@ -6074,7 +6123,7 @@ function triggerPicSlots(screen) {
                 stop();
                 if (url) { slot.innerHTML = `<img src="${escapeHtml(url)}" class="phone-pic">`; applySelectionToResolvedCell(slot.closest('.phone-img-cell'), url); }
                 else showPicFailed(slot, picTag, screen, '没有拿到图');
-            } catch (err) { stop(); showPicFailed(slot, picTag, screen, err.message || err); }
+            } catch (err) { stop(); if (err?.stopped) { picStopped.add(picTag); stoppedHere(); } else showPicFailed(slot, picTag, screen, err.message || err); }
             return;
         }
 
@@ -6123,8 +6172,10 @@ function triggerPicSlots(screen) {
                 applySelectionToResolvedCell(slot.closest('.phone-img-cell'), url);
             } else showPicFailed(slot, picTag, screen, '没有拿到图');
         } catch (err) {
-            console.error(err);
             stop();
+            // 点了"停止所有画图"：不算没画出来，回到"还没画，点一下画这张"
+            if (err?.stopped) { picStopped.add(picTag); stoppedHere(); return; }
+            console.error(err);
             showPicFailed(slot, picTag, screen, err.message || err);
         }
     });
@@ -6181,7 +6232,7 @@ function noteRefLost(url) {
 function showPicMissing(img, url, st) {
     if (!img.isConnected) return;
     const slot = img.closest('.phone-image-slot[data-pic]');
-    const thumb = !slot && img.closest('.pf-img-cell, .xhs-card-img');      // 选图弹窗里的小方块、信息流卡片上的封面：地方小，只写几个字
+    const thumb = !slot && img.closest('.pf-img-cell, .xhs-card-img, .df-thumb-cell');      // 选图弹窗里的小方块、信息流卡片上的封面：地方小，只写几个字
     const tag = slot ? slot.dataset.pic : State.picTagForUrl(url);
     const box = document.createElement('div');
     box.className = `phone-pic-missing${thumb ? ' phone-pic-missing-small' : ''}`;
@@ -6210,6 +6261,7 @@ function showPicMissing(img, url, st) {
 function onPhoneImgError(e) {
     const img = e.target;
     if (!(img instanceof HTMLImageElement)) return;
+    if (Unmask.onImgError(img)) return;      // 去码换上的那张没了：换回带黑条的
     const url = img.getAttribute('src') || '';
     if (!State.isComfyViewUrl(url)) return;
     const isRef = refImageInUse(url);
@@ -6222,6 +6274,7 @@ function onPhoneImgError(e) {
 
 function rerollPicSlot(picTag) {
     picUrlCache.delete(picTag);
+    picStopped.delete(picTag);
     // v0.14.47 一起清持久化 — 否则下次进 ST 还是旧 URL
     // v0.14.78 同时清掉 v0.14.78 写回 post.images 的自动 URL（resolvedFromPic 模式）
     // 否则 reroll 后下次 render 仍看到 post.images 里的旧 URL（slot 永远不会创建）
@@ -6272,6 +6325,8 @@ window.smartPhone = {
     removeStrangerAnchor: (chatId, name) => State.removeStrangerAnchor(chatId, name),
     // 0.22.0 这个聊天里网上认识的人：长相、岁数给画图插件（衣服由它的服装库配）
     getNetAnchors: () => netFriendsOf(getContext().chatId || 'default').map(Social.netFriendAnchor).filter(Boolean),
+    // 画图插件画出打了黑条的图：没黑条那一份的地址记到这个聊天里（匿名论坛"去码"，lib/dark-unmask.js）
+    noteCleanCopy: (barUrl, cleanUrl, opt) => Unmask.noteCleanCopy(getContext().chatId || 'default', barUrl, cleanUrl, opt),
 };
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -6711,7 +6766,7 @@ function openGroupSettingsModal(groupId) {
     const chatIdHere = getContext().chatId || 'default';
     const members = State.resolveGroupMembers(group);
     // 12-19 已有的群也能把人加进来、踢出去（网友也一样）
-    const memberRows = members.map(m => {
+    const memberRow = (m) => {
         const otherChat = !!(m.contact?.net && m.contact.netChat !== chatIdHere);
         const tag = m.isDeleted ? '(已删除)' : otherChat ? '别的聊天里的网友' : (m.hasAnchor ? '有外貌' : '无外貌');
         const tagClass = m.isDeleted || otherChat ? 'phone-anchor-deleted' : (m.hasAnchor ? 'phone-anchor-ok' : 'phone-anchor-warn');
@@ -6720,7 +6775,9 @@ function openGroupSettingsModal(groupId) {
             <span class="${tagClass}">${tag}</span>
             <button type="button" class="phone-btn sp-grp-kick" data-cid="${escapeHtml(m.contactId)}" title="踢出群">踢出</button>
         </div>`;
-    }).join('');
+    };
+    // 成员、拉人进群的名单都按大家族分组、可以折叠（12-19）
+    const memberRows = renderGrouped(groupContacts(members, { contactOf: m => m.contact || { name: m.nameSnapshot } }), memberRow, { scope: 'grp-members' });
     const inGroup = new Set(members.map(m => m.contactId));
     const s0 = State.load();
     const candidates = [
@@ -6728,10 +6785,13 @@ function openGroupSettingsModal(groupId) {
         ...netFriendsOf(chatIdHere),
     ].filter(c => c?.id && !inGroup.has(c.id));
     const addRow = candidates.length ? `<div class="phone-form-row sp-grp-add">
-            <label class="phone-form-label">拉人进群</label>
+            <label class="phone-form-label">拉人进群（勾上要拉的人，标题行上"全选"拉一整家）</label>
+            <div class="phone-member-list sp-grp-add-list">${renderGrouped(groupContacts(candidates), c => `<label class="phone-member-pick">
+                    <input type="checkbox" class="sp-grp-add-check" data-cid="${escapeHtml(c.id)}">
+                    <span class="phone-pick-name">${escapeHtml(c.name)}${c.net ? `<small class="phone-pick-net">（网友${c.netData?.gender === '男' ? '，男' : ''}）</small>` : ''}</span>
+                </label>`, { scope: 'grp-add', selectAll: true })}</div>
             <div class="sp-grp-add-row">
-                <select id="sp-grp-add-who" class="phone-select">${candidates.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.net ? `（网友${c.netData?.gender === '男' ? '，男' : ''}）` : ''}</option>`).join('')}</select>
-                <button type="button" class="phone-btn phone-btn-primary" id="sp-grp-add-btn">${icon('plus', 14)} 拉进来</button>
+                <button type="button" class="phone-btn phone-btn-primary" id="sp-grp-add-btn" disabled>${icon('plus', 14)} 拉进来</button>
             </div>
         </div>` : '';
     const html = `<div class="phone-modal-bg" id="phone-group-settings-modal">
@@ -6782,14 +6842,23 @@ function openGroupSettingsModal(groupId) {
         rerender();
         openGroupSettingsModal(groupId);
     }));
-    modal.querySelector('#sp-grp-add-btn')?.addEventListener('click', () => {
+    // 拉人进群：勾几个拉几个（一次能拉一整家）
+    const addBtn = modal.querySelector('#sp-grp-add-btn');
+    const pickedToAdd = () => [...modal.querySelectorAll('.sp-grp-add-check:checked')].map(b => State.findContactById(b.dataset.cid)).filter(Boolean);
+    modal.querySelector('.sp-grp-add-list')?.addEventListener('change', () => {
+        const n = pickedToAdd().length;
+        if (addBtn) { addBtn.disabled = !n; addBtn.innerHTML = `${icon('plus', 14)} 拉进来${n ? `（${n} 人）` : ''}`; }
+    });
+    addBtn?.addEventListener('click', () => {
         const g = State.findGroup(groupId);
-        const c = State.findContactById(modal.querySelector('#sp-grp-add-who')?.value);
-        if (!g || !c) return;
-        State.updateGroup(groupId, { members: [...(g.members || []), { contactId: c.id, nameSnapshot: c.name }] });
-        logJoin(`${userName} 把 ${c.name} 拉进了群「${g.name}」${c.net ? `（${c.name} 是他在网上认识的，跟群里的人互不认识）` : ''}`,
-            [...(g.members || []).map(m => m.nameSnapshot), c.name]);
-        toastr.success(`${c.name} 进群了`);
+        const adds = pickedToAdd();
+        if (!g || !adds.length) return;
+        State.updateGroup(groupId, { members: [...(g.members || []), ...adds.map(c => ({ contactId: c.id, nameSnapshot: c.name }))] });
+        const nets = adds.filter(c => c.net).map(c => c.name);
+        const names = adds.map(c => c.name).join('、');
+        logJoin(`${userName} 把 ${names} 拉进了群「${g.name}」${nets.length ? `（${nets.join('、')} 是他在网上认识的，跟群里的人互不认识）` : ''}`,
+            [...(g.members || []).map(m => m.nameSnapshot), ...adds.map(c => c.name)]);
+        toastr.success(`${names} 进群了`);
         modal.remove();
         rerender();
         openGroupSettingsModal(groupId);
