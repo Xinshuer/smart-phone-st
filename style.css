@@ -2611,3 +2611,188 @@ img.moments-av { object-fit: cover; border-radius: 4px; width: 40px; height: 40p
 .df-wrap .cg-opt:active { background: #2f3440; }
 .df-wrap .cg-opt.on { background: rgba(124, 58, 237, 0.3); color: #efe6ff; }
 .df-wrap .cg-opt-off { color: #6b7280; }
+
+/* v27-H2 表情包：气泡里的小图、输入框上方的表情面板 */
+.sp-sticker-img { display: block; width: 110px; height: 110px; object-fit: contain; border-radius: 6px; cursor: zoom-in; }
+.phone-bubble:has(> .phone-bubble-content > .sp-sticker-img) { background: transparent !important; box-shadow: none !important; padding: 2px !important; }
+.phone-bubble:has(> .phone-bubble-content > .sp-sticker-img)::before, .phone-bubble:has(> .phone-bubble-content > .sp-sticker-img)::after { display: none !important; }
+.sp-stk-panel { background: #f4f4f6; border-top: 1px solid #ddd; max-height: 240px; display: flex; flex-direction: column; }
+.sp-stk-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 6px 8px; flex: none; scrollbar-width: none; }
+.sp-stk-tab { flex: none; border: none; background: #e4e4ea; color: #444; border-radius: 12px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.sp-stk-tab.on { background: #07c160; color: #fff; }
+.sp-stk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; padding: 4px 8px 8px; overflow-y: auto; }
+.sp-stk-cell { border: none; background: #fff; border-radius: 6px; padding: 3px; aspect-ratio: 1; cursor: pointer; }
+.sp-stk-cell .sp-sticker-img { width: 100%; height: 100%; cursor: pointer; }
+.sp-stk-empty { grid-column: 1 / -1; color: #888; font-size: 12px; text-align: center; padding: 16px 0; }
+
+/* v27-F 网友主页（lib/apps/profile.js）：点评论区、帖子上的网名进来 */
+.sp-nick { cursor: pointer; }
+.sp-nick:hover { text-decoration: underline; }
+.phone-modal-bg.sp-prof-layer { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 0; background: #f5f7fa; color: #1e293b; z-index: 900; border-radius: inherit; overflow: hidden; }
+.sp-prof-top { display: flex; align-items: center; justify-content: space-between; padding: 34px 8px 6px; background: #fff; border-bottom: 1px solid #eee; flex-shrink: 0; }
+.sp-prof-toptitle { font-weight: 700; font-size: 15px; }
+.sp-prof-scroll { flex: 1; overflow-y: auto; padding: 12px 14px 20px; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
+.sp-prof-head { display: flex; gap: 12px; align-items: center; }
+.sp-prof-av { width: 56px; height: 56px; border-radius: 50%; background: linear-gradient(135deg, #8fb8ed, #c4b5fd); color: #fff; font-size: 24px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.sp-prof-id { min-width: 0; }
+.sp-prof-nick { font-size: 17px; font-weight: 700; word-break: break-all; }
+.sp-prof-g { margin-left: 6px; font-size: 13px; color: #64748b; }
+.sp-prof-sign { font-size: 12.5px; color: #64748b; margin-top: 3px; }
+.sp-prof-stat { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+.sp-prof-series { margin-top: 10px; font-size: 12.5px; color: #7c3aed; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.sp-prof-acts { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.sp-prof-act.on { background: #e2e8f0; color: #475569; }
+.sp-prof-note { font-size: 12px; color: #94a3b8; }
+.sp-prof-fnote { margin-top: 6px; }
+.sp-prof-sec { margin: 16px 0 6px; font-size: 13px; font-weight: 700; color: #475569; }
+.sp-prof-post, .sp-prof-cmt { background: #fff; border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; cursor: pointer; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
+.sp-prof-post-t { font-size: 13.5px; font-weight: 600; line-height: 1.5; }
+.sp-prof-post-p, .sp-prof-cmt-c { font-size: 13px; color: #334155; line-height: 1.55; margin-top: 3px; word-break: break-word; }
+.sp-prof-post-m, .sp-prof-cmt-m { font-size: 11.5px; color: #94a3b8; margin-top: 4px; display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
+.sp-prof-pf { display: inline-block; font-size: 11px; padding: 0 5px; margin-right: 5px; border-radius: 4px; background: #e0ecfb; color: #2563eb; font-weight: 500; }
+.sp-prof-empty { font-size: 12.5px; color: #94a3b8; padding: 8px 2px; }
+.sp-prof-dark.sp-prof-layer { background: #16181d; color: #e5e7eb; }
+.sp-prof-dark .sp-prof-top { background: #1f2229; border-color: #2f3440; }
+.sp-prof-dark .sp-prof-top .phone-back { color: #fff; }
+.sp-prof-dark .sp-prof-post, .sp-prof-dark .sp-prof-cmt { background: #23262e; box-shadow: none; }
+.sp-prof-dark .sp-prof-post-p, .sp-prof-dark .sp-prof-cmt-c { color: #d1d5db; }
+.sp-prof-dark .sp-prof-sec { color: #c3c8d2; }
+.sp-prof-dark .sp-prof-pf { background: #2f3440; color: #c4b5fd; }
+
+/* v27-S 通知：底栏"通知"、通知页、顶上滑下的横幅、设置里的后台事件频率 */
+.smart-phone-tab { position: relative; min-width: 0; }
+.smart-phone-tab small { white-space: nowrap; }
+.sp-ntf-badge { position: absolute; top: 2px; left: 50%; margin-left: 6px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: #ef4444; color: #fff; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; pointer-events: none; }
+.sp-ntf { display: flex; flex-direction: column; min-height: 100%; background: #f5f7fa; }
+.sp-ntf-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; background: rgba(255, 255, 255, 0.96); border-bottom: 1px solid rgba(15, 23, 42, 0.07); }
+.sp-ntf-title { font-size: 16px; font-weight: 600; color: #0f172a; display: inline-flex; align-items: center; gap: 6px; }
+.sp-ntf-count { font-style: normal; font-size: 11px; background: #ef4444; color: #fff; border-radius: 9px; padding: 1px 6px; }
+.sp-ntf-allread { font-size: 12px; padding: 4px 10px; }
+.sp-ntf-allread:disabled { opacity: 0.45; cursor: default; }
+.sp-ntf-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #94a3b8; padding: 60px 20px; text-align: center; }
+.sp-ntf-empty p { margin: 4px 0 0; color: #64748b; font-size: 14px; }
+.sp-ntf-empty small { font-size: 12px; }
+.sp-ntf-list { display: flex; flex-direction: column; }
+.sp-ntf-row { display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; background: #fff; border-bottom: 1px solid rgba(15, 23, 42, 0.05); cursor: pointer; }
+.sp-ntf-row:active { background: #eef2f7; }
+.sp-ntf-dot { flex: 0 0 8px; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: transparent; }
+.sp-ntf-unread .sp-ntf-dot { background: #ef4444; }
+.sp-ntf-main { flex: 1; min-width: 0; }
+.sp-ntf-line1 { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: #0f172a; }
+.sp-ntf-line1 b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-ntf-line1 time { flex-shrink: 0; font-size: 11px; color: #94a3b8; }
+.sp-ntf-row:not(.sp-ntf-unread) .sp-ntf-line1 b { font-weight: 500; color: #475569; }
+.sp-ntf-text { margin-top: 3px; font-size: 13px; color: #475569; line-height: 1.45; word-break: break-word; }
+.sp-ntf-where { margin-top: 4px; font-size: 11px; color: #94a3b8; }
+.sp-ntf-banner { position: absolute; left: 10px; right: 10px; top: 34px; z-index: 50; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.97); box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22); cursor: pointer; transform: translateY(-140%); opacity: 0; transition: transform 0.28s ease, opacity 0.28s ease; }
+.sp-ntf-banner.sp-ntf-in { transform: translateY(0); opacity: 1; }
+.sp-ntf-banner-ico { flex-shrink: 0; width: 30px; height: 30px; border-radius: 8px; background: #2563eb; color: #fff; display: flex; align-items: center; justify-content: center; }
+.sp-ntf-banner-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sp-ntf-banner-main b { font-size: 13px; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-ntf-banner-main span { font-size: 12px; color: #475569; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-ntf-banner time { flex-shrink: 0; font-size: 11px; color: #94a3b8; align-self: flex-start; }
+.sp-sched-levels { display: flex; gap: 6px; margin: 4px 0 6px; }
+.sp-sched-levels .sp-sched-level { flex: 1; }
+
+/* v27-G 照片的来历：选图面板上按来源、按人筛 */
+.sp-pk-src-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 8px; }
+.sp-pk-src-bar .sp-pk-src { padding: 3px 10px; font-size: 12px; border-radius: 14px; }
+.sp-pk-src-bar .sp-pk-src.active { background: #07c160; color: #fff; border-color: #07c160; }
+.sp-pk-src-bar .sp-pk-src-who { font-size: 12px; padding: 2px 6px; max-width: 9em; }
+
+/* v27-P 聊天截图：截图面板（选几条、预览） */
+.sp-shot-card .sp-shot-body { display: flex; flex-direction: column; gap: 8px; }
+.sp-shot-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.sp-shot-quick .phone-btn { padding: 3px 10px; font-size: 12px; border-radius: 14px; }
+.sp-shot-list { max-height: 46vh; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; }
+.sp-shot-row { display: flex; gap: 6px; align-items: baseline; padding: 6px 8px; font-size: 12.5px; color: #1f2937; border-bottom: 1px solid #f1f5f9; cursor: pointer; line-height: 1.4; }
+.sp-shot-row:last-child { border-bottom: 0; }
+.sp-shot-row.in { background: #e8f8ee; }
+.sp-shot-row.first { background: #c9efd7; outline: 1px solid #07c160; }
+.sp-shot-row .sp-shot-n { color: #9ca3af; min-width: 2em; text-align: right; font-variant-numeric: tabular-nums; }
+.sp-shot-row b { color: #374151; white-space: nowrap; font-weight: 600; }
+.sp-shot-row.me b { color: #059669; }
+.sp-shot-row .sp-shot-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.sp-shot-opt { font-size: 12.5px; color: #374151; display: flex; align-items: center; gap: 6px; }
+.sp-shot-note { font-size: 12px; color: #047857; }
+.sp-shot-preview { max-height: 56vh; overflow-y: auto; border-radius: 8px; background: #ededed; text-align: center; }
+.sp-shot-preview img { width: 100%; max-width: 375px; display: block; margin: 0 auto; cursor: zoom-in; }
+.sp-shot-card .phone-forward-footer { flex-wrap: wrap; gap: 6px; }
+
+/* v27-B 暗格刷帖一次选多人 + 帖子写好就画 */
+.df-draw-resume { background: #2a2e37; color: #d7dae0; border: 1px solid #3a3f4b; border-radius: 16px; padding: 7px 12px; font-size: 12.5px; cursor: pointer; white-space: nowrap; min-height: 34px; display: inline-flex; align-items: center; gap: 4px; }
+.df-mp { background: #1c1f26; border-top: 1px solid #2a2e37; padding: 8px 10px 10px; flex-shrink: 0; max-height: 58%; display: flex; flex-direction: column; gap: 8px; color: #d7dae0; }
+.df-mp[hidden] { display: none; }
+.df-mp-head { font-size: 12.5px; color: #9aa0ab; }
+.df-mp-any { background: #2a2e37; color: #d7dae0; border: 1px dashed #4a5060; border-radius: 10px; padding: 8px 10px; font-size: 13px; text-align: left; cursor: pointer; min-height: 38px; display: flex; align-items: center; gap: 6px; }
+.df-mp-list { overflow-y: auto; min-height: 0; flex: 1; }
+.df-mp-row { display: flex; align-items: center; gap: 8px; padding: 8px 6px; border-bottom: 1px solid #262a33; cursor: pointer; min-height: 40px; }
+.df-mp-row input { width: 18px; height: 18px; accent-color: #7c3aed; flex-shrink: 0; }
+.df-mp-name { flex: 1; min-width: 0; font-size: 14px; }
+.df-mp-row small { color: #9aa0ab; font-size: 11.5px; white-space: nowrap; }
+.df-mp-foot { display: flex; gap: 8px; justify-content: flex-end; }
+.df-mp-cancel { background: transparent; color: #9aa0ab; border: 1px solid #3a3f4b; border-radius: 16px; padding: 7px 14px; font-size: 13px; cursor: pointer; min-height: 36px; }
+.df-mp-go { background: #7c3aed; color: #fff; border: none; border-radius: 16px; padding: 7px 16px; font-size: 13px; cursor: pointer; min-height: 36px; }
+.df-mp-go:disabled { opacity: 0.45; }
+.df-mp .cg-head { color: #d7dae0; }
+.df-job-failed { border-left: 3px solid #e0526b; }
+.df-job-t { font-size: 13.5px; color: #f0b4c0; }
+.df-job-err { font-size: 12px; color: #9aa0ab; margin: 3px 0 6px; }
+.df-job-acts { display: flex; gap: 8px; }
+.df-job-acts button { background: #2a2e37; color: #d7dae0; border: 1px solid #3a3f4b; border-radius: 14px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; min-height: 32px; }
+.df-job-acts .df-job-retry { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+.df-draw-badge { background: #4b5563; }
+.df-draw-badge.df-draw-done { background: #7c3aed; }
+.phone-image-slot.phone-pic-queued { color: #9aa0ab; font-size: 12px; }
+/* Q1：窄屏三列格子里"排着队，轮到就画"折成"画"一个字落到第二行：只在标点处折行 */
+.phone-image-slot.phone-pic-queued { word-break: keep-all; line-break: strict; text-align: center; padding: 4px; line-height: 1.4; }
+
+/* v27-A 暗格楼主发帖：让他发帖的弹窗、帖子前面的聊天截图、引用别的楼主的卡片 */
+.sp-offer-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.sp-offer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 4px; font-size: 13.5px; color: #1e293b; }
+.sp-offer-row b { color: #0f172a; }
+/* Q1：原来不写颜色，跟着酒馆深色主题的浅灰字走，白底上看着像禁用 */
+.sp-offer-row small { color: #475569; font-size: 12px; width: 100%; padding-left: 24px; }
+.df-chatshots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 6px 0 10px; }
+.df-chatshot { position: relative; aspect-ratio: auto !important; }
+.df-chatshot img { width: 100%; height: auto; max-height: 360px; object-fit: cover; object-position: top; border-radius: 6px; }
+.df-chatshot small { position: absolute; left: 4px; bottom: 4px; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 8px; }
+.df-quote { display: flex; gap: 10px; align-items: center; background: #23262d; border: 1px solid #3a3f4b; border-left: 3px solid #7c3aed; border-radius: 6px; padding: 8px; margin: 8px 0; cursor: pointer; }
+.df-quote-thumb { width: 46px; height: 46px; flex: 0 0 46px; object-fit: cover; border-radius: 4px; display: flex; align-items: center; justify-content: center; background: #2f333c; color: #9aa0ab; }
+.df-quote-main { min-width: 0; }
+.df-quote-head { font-size: 11.5px; color: #a78bfa; }
+.df-quote-title { font-size: 13px; color: #d7dae0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* v27-T 故事时间：状态栏上的时间能点、调时间的面板、设置里的"时间"一栏 */
+.smart-phone-time { cursor: pointer; user-select: none; }
+.smart-phone-time:hover { text-decoration: underline; }
+.sp-clock-modal { max-width: 340px; }
+.sp-clock-modal .phone-modal-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; color: #1f2937; }
+.sp-clock-now { font-size: 14px; }
+.sp-clock-label { font-size: 12px; color: #6b7280; margin-top: 2px; }
+.sp-clock-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.sp-clock-wd { padding: 7px 0; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; color: #1f2937; font-size: 13px; cursor: pointer; }
+.sp-clock-wd.on { background: #07c160; border-color: #07c160; color: #fff; }
+.sp-clock-hm { display: flex; gap: 8px; }
+.sp-clock-hm select { flex: 1; }
+.sp-clock-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.sp-clock-quick .phone-btn { font-size: 12px; padding: 5px 8px; }
+.sp-clock-preview { font-size: 13px; line-height: 1.5; background: #f3f4f6; border-radius: 8px; padding: 8px 10px; }
+.sp-clock-warn { color: #b45309; }
+.sp-clock-hint { margin: 0; font-size: 12px; }
+.sp-clock-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 10px; }
+@media (max-width: 600px), (pointer: coarse) {
+    .sp-clock-wd { padding: 10px 0; font-size: 14px; }
+    .sp-clock-quick .phone-btn { min-height: 38px; }
+}
+
+/* v27-C 主动找他、群里自己说话：聊天列表上没看的条数 */
+.sp-thread-unread { align-self: center; flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #ef4444; color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+
+/* v27-E 帖子是活的：列表上的"新回复 +N"、浏览数、已被删除、搬运帖 */
+.sp-live-new { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #ef4444; color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; vertical-align: middle; }
+.sp-live-gone { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #9ca3af; color: #fff; font-size: 11px; line-height: 17px; vertical-align: middle; }
+.sp-live-repost { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #f59e0b; color: #fff; font-size: 11px; line-height: 17px; vertical-align: middle; }
+.sp-live-views { opacity: .75; }
+.tb-card.sp-live-gonecard { opacity: .5; filter: grayscale(1); }
+.sp-live-goneblock { margin: 8px 12px; padding: 8px 10px; border-radius: 8px; background: rgba(156,163,175,.18); color: #9ca3af; font-size: 13px; text-align: center; }

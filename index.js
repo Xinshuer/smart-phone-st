@@ -22,7 +22,7 @@ import * as LiveStyle from './lib/live-style.js';
 import * as State from './lib/state.js';
 import * as WB from './lib/worldbook.js';
 import { generatePicPromptForContext, generatePicPromptViaPhoneApi } from './lib/pic-prompt-gen.js';
-import { testPhoneApi, fetchProviderModels, callPhoneApi } from './lib/phone-api.js';
+import { testPhoneApi, fetchProviderModels, callPhoneApi, isInternalPromptChat, internalInFlight } from './lib/phone-api.js';
 import { generateStrangerComments, generateFreshFeed } from './lib/xhs-api.js';
 import { generateFreshPosts, generatePostReplies } from './lib/forum-api.js';
 import { renderMessageList, renderThread, renderMessagesSubTabs, renderContactsTab, bindContactsTab, setOpenPerson, setBatchRef, renderGroupThread, renderCreateGroupModal, renderGroupPhotoModeModal, renderGroupPhotoMemberPickModal, isGroupThread } from './lib/apps/messages.js';
@@ -30,7 +30,7 @@ import { renderForum, bindForumHandlers, setForumView as forumSetView, getForumD
 import { renderMoments, bindMomentsHandlers, setMomentsView as momentsSetView } from './lib/apps/moments.js';
 import { generateContactMoments, generateMomentReplies } from './lib/moments-api.js';
 import { generateFeedReplies } from './lib/feed-reply.js';
-import { renderDarkForum, bindDarkForumHandlers, setDarkView, getDarkDetailId, setDarkMeta, getDarkMeta, USER_SHOTS } from './lib/apps/darkforum.js';
+import { renderDarkForum, bindDarkForumHandlers, setDarkView, getDarkDetailId, setDarkMeta, getDarkMeta, USER_SHOTS, getDarkView, darkPicContext, paintDarkDraw } from './lib/apps/darkforum.js';
 import { findForumEntry, generateDarkPost, generateDarkUserReplies, generateDarkCommentReplies, generateDarkFollowup, buildDarkPicTag, pickShotSet, DARK_SET_SIZE } from './lib/darkforum-api.js';
 import * as Social from './lib/social.js';
 import * as Journal from './lib/journal.js';
@@ -41,7 +41,14 @@ import * as DarkSeries from './lib/dark-series.js';
 import { herAccountRule } from './lib/dark-account.js';   // 暗格帖中的女人讲经过（代理 F）
 import * as DarkGroup from './lib/dark-group.js';   // 暗格楼主和他帖里的女人进群（代理 E）
 import * as DarkOp from './lib/dark-op.js';   // 加暗格楼主做好友、在私聊里跟他要照片（代理 D）
+import * as DarkOffer from './lib/dark-offer-run.js';   // 0.26 暗格楼主发帖、献妻帖、两人帖（代理 A）
+import * as ChatShot from './lib/chat-shot.js';         // 聊天截图（v27-P）
+import * as ChatShotUI from './lib/chat-shot-ui.js';    // 会话页顶上"截图"按钮（v27-P）
+import * as Stickers from './lib/stickers.js';   // 表情包（v27-H2）
+import { bindStickerPanel } from './lib/apps/stickers-ui.js';   // 表情面板（v27-H2）
 import * as Unmask from './lib/dark-unmask.js';
+import * as DarkDraw from './lib/dark-draw.js';     // 暗格帖子写好就画（v27-B）
+import * as DarkBatch from './lib/dark-batch.js';   // 暗格刷帖一次选多人（v27-B）
 import { renderXHS, bindXHSHandlers, getActiveView as xhsView, getActiveDetailId as xhsDetailId, setView as xhsSetView, TAGS as XHS_TAGS } from './lib/apps/xhs.js';
 import { renderSettings, bindSettingsHandlers, entryToContact, partitionContacts, setShowAllContactsFlag } from './lib/apps/settings.js';
 import { getActiveBookNames } from './lib/worldbook.js';
@@ -53,6 +60,21 @@ import { openImageViewer, viewerScopeFor, postImageUrls, bindPanelZoom } from '.
 import { icon } from './lib/icons.js';
 import { groupContacts, renderGrouped, renderPick } from './lib/contact-groups.js';
 import { mountStopDrawButton, picStopped, showPicStopped } from './lib/stop-draw.js';
+import * as Clock from './lib/clock.js';            // 故事时间（v27-T）
+import * as ClockHook from './lib/clock-hook.js';   // 故事时间接进各处（v27-T）
+import * as Scheduler from './lib/scheduler.js';   // 事件调度（v27-S）
+import * as Notify from './lib/notify.js';         // 通知（v27-S）
+import * as Regulars from './lib/regulars.js';     // 网友常客、关注（v27-F）
+import * as Profile from './lib/apps/profile.js';  // 网友主页（v27-F）
+import * as NotifyApp from './lib/apps/notify.js'; // 通知页、横幅、后台事件频率（v27-S）
+import * as PhotoProv from './lib/photo-prov.js';   // 照片的来历（v27-G）
+import * as Aftermath from './lib/aftermath.js';    // 帖子是活的 + 发帖的后果（v27-E）
+import * as ReachOut from './lib/reach-out.js';     // 有人主动找他、群里自己说话（v27-C）
+import './lib/gossip.js';                           // 她们之间传话 + 泄露的聊天截图（v27-D，自己登记到调度里）
+import * as NetRace from './lib/net-race.js';        // 网友、暗格楼主的族裔（v27-R）
+import * as AnonName from './lib/anon-name.js';     // 暗格上加的网友只知道他的网名、不知道真名（代号 X）
+import * as Backstage from './lib/backstage.js';    // 启动时清残余的后台 Session（代号 X）
+import * as RobotScrub from './lib/robot-scrub.js'; // 平常手机回合她们的回话也换机器人词（代号 Z）
 const EXT = 'smart-phone';
 
 const IS_TOUCH_DEVICE = ('ontouchstart' in window) || /Android|iPhone|iPod/i.test(navigator.userAgent);
@@ -114,6 +136,10 @@ $(async function () {
     injectPhoneShell();
     bindEvents();
     initChatPhoneLinks();
+    Regulars.bind(regularsCtx);   // 网友常客：回帖的提示词从这里取这个聊天的常客名单（v27-F）
+    Stickers.init({ profileOf: (c) => contactText(c), onChange: () => rerender() });   // 表情包库：读本机、本机是空的就后台从电脑拉（v27-H2）
+    // TauriTavern 上：上回页面刷新时没删掉的后台 Session 清掉（普通酒馆上什么都不做；代号 X）
+    setTimeout(() => { Backstage.cleanupStaleSessions().catch(() => {}); }, 4000);
     if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', fixMobileShellPos);
     }
@@ -238,17 +264,147 @@ function makeButtonDraggable(btn) {
 let _unreadStory = 0;
 
 function syncUnreadBadge() {
+    // v27-S：手机收起来时来的通知也算进悬浮按钮上的数；底栏"通知"上挂未读数
+    const chatIdNow = getContext().chatId || 'default';
+    try { NotifyApp.paintTab(phoneRoot, Notify.unread(State.getChatState(chatIdNow))); } catch {}
+    const n = _unreadStory + NotifyApp.hiddenCount(chatIdNow);
     const btn = document.getElementById('smart-phone-float-btn');
     if (!btn) return;
     let badge = btn.querySelector('.sp-unread-badge');
-    if (!_unreadStory) { badge?.remove(); return; }
+    if (!n) { badge?.remove(); return; }
     if (!badge) {
         badge = document.createElement('span');
         badge.className = 'sp-unread-badge';
         badge.setAttribute('style', 'position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;background:#ef4444;color:#fff;font-size:12px;font-weight:600;line-height:20px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35);pointer-events:none;');
         btn.appendChild(badge);
     }
-    badge.textContent = _unreadStory > 99 ? '99+' : String(_unreadStory);
+    badge.textContent = n > 99 ? '99+' : String(n);
+}
+
+// ── v27-S 事件调度 + 通知 ──
+// 调度和通知本身在 lib/scheduler.js、lib/notify.js（不碰酒馆）；这里把存盘、刷新界面、横幅、跳转接上。
+
+/** 过了一回合。source：'story'（正文一来一回，算两回合）| 'phone-user' | 'phone-ai'；idx 是回复那一楼。同一楼重新生成、编辑不重复算。 */
+function schedTurn(source, idx) {
+    try {
+        if (!State.load().enabled) return;
+        const chatId = getContext().chatId || 'default';
+        const cs = State.getChatState(chatId);
+        if (source === 'phone-user') { Scheduler.turn(chatId, cs, 'phone-user'); return; }
+        const u = lastUserFloor(idx);
+        if (u.idx < 0) return;                      // 开场白这一类，前面没有他说的话
+        const key = `${u.idx}|${u.mes}`;
+        if (source === 'story') {
+            Scheduler.turn(chatId, cs, 'story-user', `u|${key}`);
+            Scheduler.turn(chatId, cs, 'story-ai', `a${idx}|${key}`);
+            return;
+        }
+        Scheduler.turn(chatId, cs, source, `a${idx}|${key}`);
+    } catch (e) { console.warn('[smart-phone] 过了一回合', e); }
+}
+
+/** 点了通知：跳到 open 指的地方。{ app, thread?, postId? } */
+function openNotice(open) {
+    if (!open || !phoneRoot) return;
+    if (open.app === 'aftermath') { Aftermath.act(open, State.getChatState(getContext().chatId || 'default')).catch(e => console.warn('[smart-phone] 帖子后果', e)); return; }   // v27-E 网友来加好友讨照片
+    const app = open.app === 'dark' ? 'darkforum' : (open.app || 'messages');
+    if (app === 'messages') {
+        if (open.thread) openPhoneAt({ tid: String(open.thread) });
+        else openPhoneAt({ app: 'messages' });
+        return;
+    }
+    if (app === 'forum') forumSetView(open.postId ? 'detail' : 'feed', open.postId || null);
+    else if (app === 'xhs') xhsSetView(open.postId ? 'detail' : 'feed', open.postId || null);
+    else if (app === 'darkforum') setDarkView(open.postId ? 'detail' : 'feed', open.postId || null);
+    else if (app === 'moments') momentsSetView('feed');
+    else if (!['notify', 'settings'].includes(app)) { openPhoneAt({ app: 'notify' }); return; }   // 不认得的板块：留在通知页
+    openPhoneAt({ app });
+}
+
+/** 后台做完一件事：他正看着这个聊天的手机就刷新一下（正在打字就不刷，免得把字冲掉）。 */
+function refreshAfterEvent(chatId) {
+    syncUnreadBadge();
+    if (!phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) return;
+    if (chatId && chatId !== (getContext().chatId || 'default')) return;
+    const input = phoneRoot.querySelector('#phone-input');
+    if (input && document.activeElement === input && input.value) return;
+    rerender();
+}
+
+function initSchedNotify() {
+    const curChat = () => getContext().chatId || 'default';
+    Scheduler.setup({
+        settings: () => State.load(),
+        save: () => State.save(),
+        chatIdOf: (cs) => { const chats = State.load().chats || {}; return Object.keys(chats).find(k => chats[k] === cs) || ''; },
+        refresh: (chatId) => refreshAfterEvent(chatId),
+    });
+    Notify.setup({ save: () => State.save() });
+    Notify.onPush((cs, item) => {
+        const chatId = curChat();
+        if (State.getChatState(chatId) !== cs) return;      // 别的聊天里的事：回到那个聊天再看
+        if (!phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) NotifyApp.noteHidden(chatId);
+        else {
+            NotifyApp.showBanner(phoneRoot, cs, item, (it) => { Notify.markRead(cs, it.id); openNotice(it.open); });
+            if (currentApp === 'notify') rerender();
+        }
+        syncUnreadBadge();
+    });
+    Notify.onRead(() => syncUnreadBadge());
+    // 打开手机：悬浮按钮上"收起时来了几条"清零
+    if (phoneRoot) new MutationObserver(() => {
+        if (!phoneRoot.classList.contains('smart-phone-hidden') && NotifyApp.hiddenCount(curChat())) { NotifyApp.clearHidden(curChat()); syncUnreadBadge(); }
+    }).observe(phoneRoot, { attributes: true, attributeFilter: ['class'] });
+    syncUnreadBadge();
+}
+
+// ── v27-E 帖子是活的 + 发帖的后果（lib/aftermath.js）：这里只把存盘、事件记录、"更多回复"、加网友接上 ──
+function initAftermath() {
+    Aftermath.setup({
+        save: () => State.save(),
+        journal: (chatId, ev) => Journal.log(chatId || getContext().chatId || 'default', ev),
+        more: (platform, postId, want) => aftermathMore(platform, postId, want),
+        facts: (platform, post) => forwardFacts(getContext().chatId || 'default', platform, post),
+        contact: (name) => State.findContact(name) || null,
+        contacts: () => State.load().contacts || [],
+        profile: (name) => feedProfile(State.findContact(name), 900),
+        userName: () => getContext().name1 || '他',
+        darkName: () => getDarkMeta().name || '暗格',
+        befriend: (nick, platform, ask) => addNetFriendByNick(nick, platform, ask),
+        openThread: (name) => openPhoneAt({ tid: name }),
+        rerender: () => rerender(),
+        chatIdOf: (cs) => { const chats = State.load().chats || {}; return Object.keys(chats).find(k => chats[k] === cs) || ''; },
+    });
+}
+/** 点开一帖时把攒着的新回复写出来：各板块现成的"更多回复"，写 want 条，返回写了几条。 */
+async function aftermathMore(platform, postId, want) {
+    const ctx = getContext();
+    const chatId = ctx.chatId || 'default';
+    if (platform === 'dark') return await darkMoreReplies(postId, { want });
+    const post = findFeedPost(chatId, platform, postId);
+    if (!post) return 0;
+    const field = platform === 'xhs' ? 'comments' : 'replies';
+    const before = (post[field] || []).length;
+    setFeedWaiting(platform, postId, true);
+    rerender();
+    try {
+        if (platform === 'forum') await generatePostReplies(chatId, postId, post, ctx);
+        else if (platform === 'xhs') await generateStrangerComments(chatId, postId, ctx);
+        const p2 = findFeedPost(chatId, platform, postId);
+        const list = p2?.[field] || [];
+        if (list.length > before + want) list.splice(before + want);      // 只要攒着的那几条
+        State.save();
+        return Math.max(0, list.length - before);
+    } finally {
+        setFeedWaiting(platform, postId, false);
+        rerender();
+    }
+}
+/** 画完界面：他在哪一帖的详情页（各板块详情页都有一个 .sp-post-actions）。 */
+function aftermathView(chatId, screen) {
+    const box = ['darkforum', 'forum', 'xhs'].includes(currentApp) ? screen?.querySelector('.sp-post-actions[data-postid]') : null;
+    const pf = box?.dataset.platform || '';
+    Aftermath.viewed(chatId, ['dark', 'forum', 'xhs'].includes(pf) ? pf : '', box?.dataset.postid || '', State.getChatState(chatId)).catch(e => console.warn('[smart-phone] 帖子后果', e));
 }
 
 /** 打开手机，直接到某个对话（联系人名 / 群名 / 对话 id）或某个板块。 */
@@ -353,6 +509,7 @@ function injectPhoneShell() {
                     <button class="smart-phone-tab" data-app="forum">${icon('forum', 23)}<small>论坛</small></button>
                     <button class="smart-phone-tab" data-app="xhs">${icon('notebook', 23)}<small>小红书</small></button>
                     <button class="smart-phone-tab" data-app="darkforum">${icon('mask', 23)}<small>匿名论坛</small></button>
+                    <button class="smart-phone-tab" data-app="notify">${icon('bell', 23)}<small>通知</small></button>
                     <button class="smart-phone-tab" data-app="settings">${icon('sliders', 23)}<small>设置</small></button>
                 </div>
                 <button class="smart-phone-close" title="收起">${icon('close', 14)}</button>
@@ -366,6 +523,8 @@ function injectPhoneShell() {
     // 匿名论坛的"去码"开关：标题栏上的按钮、图一出现就换成没黑条的那份（lib/dark-unmask.js）
     Unmask.install(phoneRoot, () => getContext().chatId || 'default');
     try { State.migrateRefLocks(); } catch (e) { console.warn('[smart-phone] 形象锁定的老数据没搬成', e); }
+    try { initSchedNotify(); } catch (e) { console.warn('[smart-phone] 事件调度、通知没接上', e); }   // v27-S
+    try { initAftermath(); } catch (e) { console.warn('[smart-phone] 帖子后果没接上', e); }   // v27-E
 
     $('.smart-phone-tab').on('click', (e) => {
         currentApp = e.currentTarget.dataset.app;
@@ -386,18 +545,20 @@ function injectPhoneShell() {
     mountStopDrawButton(phoneRoot.querySelector('.smart-phone-frame'), {
         onStopped: () => { if (batchRefRun) batchRefRun.stop = true; },
         // 一键抽形象一个画完才排下一个：后面还没轮到的人也算进"还剩几张"
-        extraCount: () => (batchRefRun?.running && !batchRefRun.stop ? Math.max(0, batchRefRun.total - batchRefRun.done - 1) : 0),
+        extraCount: () => (batchRefRun?.running && !batchRefRun.stop ? Math.max(0, batchRefRun.total - batchRefRun.done - 1) : 0)
+            + DarkDraw.pendingCount(getContext()?.chatId || ''),      // 暗格帖子排着还没交给画图插件的（v27-B）
     });
 
     rerender();
     autoLinkAndRefresh();
-    setInterval(updateStatusBar, 30_000);
+    ClockHook.install({ phoneRoot, onChange: () => { updateStatusBar(); }, onPanelDone: () => rerender() });   // 故事时间（v27-T）
+    setInterval(updateStatusBar, 3_000);
     updateStatusBar();
 }
 
 function updateStatusBar() {
-    const t = new Date();
-    $('.smart-phone-time').text(`${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`);
+    // 故事时间（v27-T）：不跟现实走，点它弹出调时间的面板（lib/clock-hook.js）
+    $('.smart-phone-time').text(ClockHook.statusText()).attr('title', '点这里调时间');
 }
 
 // Fix: ST's <html> transform collapses the containing block height to 0.
@@ -599,8 +760,12 @@ async function rerender() {
         case 'settings':
             html = await renderSettings();
             break;
+        case 'notify':      // v27-S 通知页
+            html = NotifyApp.renderNotify(State.getChatState(chatId));
+            break;
     }
     screen.innerHTML = html;
+    aftermathView(chatId, screen);   // v27-E 点开一帖：把攒着的新回复写出来
 
     if (currentApp === 'messages') {
         // Sub-tab toggle
@@ -751,6 +916,8 @@ async function rerender() {
             screen.querySelector('#phone-cmd-post-btn')?.addEventListener('click', () => {
                 if (currentThread) openCommandPostModal(currentThread);
             });
+            // 0.26 有暗格楼主的群：让楼主发帖（代理 A，lib/dark-offer-run.js）
+            screen.querySelector('#sp-offer-btn')?.addEventListener('click', () => { if (currentThread) DarkOffer.openOfferModal({ groupId: currentThread }); });
             // v0.14.0 📷 群聊生图按钮
             screen.querySelector('#phone-group-photo-btn')?.addEventListener('click', (e) => {
                 const gid = e.currentTarget.dataset.groupId;
@@ -758,6 +925,7 @@ async function rerender() {
             });
             // 暗格楼主的私聊页：拉他和他帖子里的女人进群（E）
             screen.querySelector('#phone-darkgroup-btn')?.addEventListener('click', () => { if (currentThread) openDarkGroup(currentThread); });
+            screen.querySelector('#phone-shot-btn')?.addEventListener('click', () => { if (currentThread) ChatShotUI.openShotPanel({ thread: currentThread, container: getModalContainer(), relay: (o) => openRelayModal(o), viewer: viewerOpts() }); });   // 聊天截图（v27-P）
             // v0.14.0 ⚙ 群设置按钮
             screen.querySelector('#phone-group-settings-btn')?.addEventListener('click', (e) => {
                 const gid = e.currentTarget.dataset.groupId;
@@ -767,6 +935,7 @@ async function rerender() {
             const sendBtn = screen.querySelector('#phone-send-btn');
             const send = () => handleSendSMS(input?.value?.trim() || '', {});
             sendBtn?.addEventListener('click', send);
+            bindStickerPanel(screen, (st, label) => handleSendSMS(label, { sticker: st.id }));   // 表情面板：点一张就发出去（v27-H2）
             input?.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
             });
@@ -792,12 +961,15 @@ async function rerender() {
         bindDarkForumHandlers(screen, {
             onRefresh: handleDarkRefresh,
             onClear: handleDarkClear,
-            onOpenPost: (id) => { setDarkView('detail', id); rerender(); },
+            // 点开哪帖，哪帖的图插到最前面画；停了的这一帖接着画（v27-B）
+            onOpenPost: (id) => { DarkDraw.bump(chatId, id); setDarkView('detail', id); rerender(); },
             onBackToFeed: () => { setDarkView('feed'); rerender(); },
             onCompose: () => { setDarkView('compose'); rerender(); },
             onSubmit: handleDarkSubmit,
             onReply: (text) => handleDarkReply(getDarkDetailId(), text),
             onMore: () => darkMoreReplies(getDarkDetailId()),
+            onJob: (act, id) => { if (act === 'retry') DarkBatch.retry(chatId, id); else DarkBatch.drop(chatId, id); },
+            onDrawResume: () => { DarkDraw.resumeAll(chatId); rerender(); },
         });
     }
     if (currentApp === 'moments') {
@@ -821,6 +993,9 @@ async function rerender() {
             onSubmit: handleForumSubmit,
             onReply: (text) => handleForumReply(getForumDetailId(), text),
         });
+    }
+    if (currentApp === 'notify') {      // v27-S 通知页：点一条跳过去、全部已读
+        NotifyApp.bindNotify(screen, State.getChatState(chatId), { onOpen: (open) => openNotice(open), onChanged: () => rerender() });
     }
     if (currentApp === 'settings') {
         bindSettingsHandlers(screen, {
@@ -921,6 +1096,29 @@ function isPhoneTurn(before) {
     return Story.isPhoneRequest(lastUserFloor(before).mes);
 }
 
+// 代号 Z：手机回合是在哪个对话里发的。发的时候记下（handleSendSMS 这几处），回话回来时认它，不认那时他开着的对话——
+// 回话回来以前他切到别的对话，原来叫楼主发帖、要照片、"上次那张"这些就落到了眼下开着的那个对话里（或者干脆不发）。
+let _sentThread = null;   // { chatId, thread }
+function noteSentThread(chatId, thread) { _sentThread = { chatId, thread: thread || null }; }
+/**
+ * 这一回合的对话：先看他发的那一楼里的手机指令（目标是谁、哪个群；重新生成、刷新页面以后也对得上），
+ * 再看发的时候记下的，都没有才用眼下开着的。
+ */
+function replyThread(chatId, userText) {
+    const sent = _sentThread && _sentThread.chatId === chatId ? _sentThread.thread : null;
+    const req = Story.parsePhoneRequest(userText);
+    if (req?.kind === 'sms' && req.target) {
+        if (sent && !isGroupThread(sent) && sent === req.target) return sent;
+        if (State.findContact(req.target)) return req.target;
+    }
+    if ((req?.kind === 'group' || req?.kind === 'grouppic') && req.group) {
+        if (sent && isGroupThread(sent) && State.findGroup(sent)?.name === req.group) return sent;
+        const g = (State.load().groups || []).find(x => x.name === req.group && !x.deletedAt);
+        if (g) return g.id;
+    }
+    return sent || currentThread;
+}
+
 /**
  * 这一回合用户发的那条消息在 prompt 里的下标。
  * 手机回合：取最后一条带手机指令的 user 消息；正文回合：取内容里带着用户那句原话的 user 消息
@@ -968,7 +1166,8 @@ async function onPromptReady(eventData) {
     // v0.14.26 检测插件内部 quiet 调用（NPC 评论 / 视觉档案外貌生成 等走 generateQuietPrompt
     // 路径），跳过 strip + 协议 push。否则 AI 会把 NPC 评论请求当成手机指令，输出 PHONE 块
     // 而不是我们需要的 JSON 数组，导致朋友圈/论坛/小红书 NPC 评论生成失败。
-    if (window.__smartPhoneInternalQuietCall) return;
+    // v27-W 按这份提示词里的字认内部调用（lib/phone-api.js markInternal），不用全局开关：开关开着时他发的那一句会被一起跳过
+    if (isInternalPromptChat(eventData.chat)) return;
     if (!Array.isArray(eventData.chat)) return;
 
     const ctx0 = getContext();
@@ -997,6 +1196,7 @@ async function onPromptReady(eventData) {
             const at = Story.findUserTurnIdx(eventData.chat, lastUserFloor().mes);
             eventData.chat.splice(at >= 0 ? at : eventData.chat.length, 0, { role: 'system', content: note });
         }
+        if (!quietByOthers) { const at = Story.findUserTurnIdx(eventData.chat, lastUserFloor().mes); eventData.chat.splice(at >= 0 ? at : eventData.chat.length, 0, { role: 'system', content: ClockHook.storyLine(chatId0) }); }   // v27-T 告诉正文现在周几几点
         if (!eventData.dryRun) console.log(`[smart-phone] ${quietByOthers ? '别的脚本发的请求（不放手机说明）' : '正文回合'}：手机记录 ${st.records} 行${st.dropped ? `，更早的 ${st.dropped} 行从略` : ''}`);
         return;
     }
@@ -1104,6 +1304,8 @@ async function onPromptReady(eventData) {
     // 0.25 跟暗格楼主私聊：这一回合发不发照片由 lib/dark-op.js 定（发的话 12 张的画面插件定好了，模型只配话、pic 写占位）
     const darkPhoto = darkOpPhotoFlag(chatId0, currentThread);
     if (darkPhoto !== null) isImageRequest = darkPhoto;
+    // 0.26 他要的是一张已经有的照片（"上次那张""酒店那张"）：照来历找到原图，这一回合不画新的，回来以后贴原图（lib/photo-prov.js，v27-G）
+    if (!eventData.dryRun && photoResendPlan(chatId0, lastUserSaid, { forward: isForwardTurn, darkPhoto, lastUserTxt })) isImageRequest = false;
     // 0.15.0: 写图片 tag 用的几张大表（体位、服装、镜头、场景、多图叙事）不再放在提示词里，
     // 要图的回合向电脑上的 draw-poses 服务取相关的几份；不要图的回合不放。取不到时协议里用简表。
     let picGuide = '';
@@ -1137,7 +1339,7 @@ async function onPromptReady(eventData) {
         splitPicGen,
         picGuide,
         fixedPics: darkPhoto ? DARK_SET_SIZE : 0,   // 暗格楼主发照片：画面插件定好了（D）
-        storyLink: { userName, digest },
+        storyLink: { userName, digest, clock: ClockHook.routineBlock(chatId0, { thread: currentThread || '', groupMembers: activeGroup?.members?.map(m => m.name) || null }) },   // v27-T 她这会儿在干什么、照片背景
     });
 
     // 0.21.0 手机回合用插件自己的一套提示词（不带写正文的预设）：从酒馆的楼层直接组，
@@ -1146,11 +1348,14 @@ async function onPromptReady(eventData) {
         try {
             const u = lastUserFloor();
             const req = Story.parsePhoneRequest(u.mes) || { kind: 'sms', target: currentThread || '' };
-            const cast = [await phoneCastBlock({ req, activeGroup, forList, userName, chatId: chatId0 }), turnNotes(req, userName, chatId0)].filter(Boolean).join('\n\n');
+            const cast = [await phoneCastBlock({ req, activeGroup, forList, userName, chatId: chatId0 }), turnNotes(req, userName, chatId0), PhotoProv.pendingNote(chatId0)].filter(Boolean).join('\n\n');
             const curGroup = currentThread && isGroupThread(currentThread) ? State.findGroup(currentThread) : null;
+            // 表情包（v27-H2）：这一回合掷中了才放"可以发一张表情包"那一段；库是空的、在算字数、暗格楼主发 12 张的回合不放
+            const stickerNote = eventData.dryRun || darkPhoto ? '' : Stickers.turnBlock({ kind: req.kind, names: req.kind === 'group' ? (activeGroup?.members || []).map(m => m.name) : [req.target || currentThread || ''], groupName: curGroup?.name || '', said: lastUserSaid || req.text || '' });
             const built = PhonePrompt.buildPhoneTurnPrompt({
                 floors: ctx0.chat || [], currentIdx: u.idx, request: u.mes,
                 head: LiveStyle.phoneHead({ userName: userName || '他' }),
+                clock: ClockHook.phoneLine(chatId0),   // v27-T 现在是周几几点
                 cast, protocol: styleRule,
                 style: darkOpStyle(req, userName, lastUserSaid) || LiveStyle.styleForTurn(req.kind, req.platform || '', { userName: userName || '他', count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '', picTurn: isImageRequest && !isForwardTurn, said: lastUserSaid || req.text || '' }),
                 currentTid: currentThread || '__global__', currentGroupName: curGroup?.name || '', userName,
@@ -1158,7 +1363,11 @@ async function onPromptReady(eventData) {
                 outsider: (req.kind === 'sms' || req.kind === 'post') && !!State.findContact(req.target || currentThread || '')?.net,
                 // 她（她们）知道的、手机上别处的事（索引里按谁知道什么挑过）
                 memory: journalForTurn(req, chatId0, curGroup, u.idx),
+                // 这个对话里后台写进来的消息（她主动找他、群里自己聊的）不在楼层里，按楼层位置插回去（v27-C）
+                extras: ReachOut.promptItems(State.getChatState(chatId0), { thread: currentThread || '', userName, groupName: curGroup?.name || '' }),
             });
+            // 表情包那一段放在整份提示词最后（放在写法前面会被写法末尾"这一回合只回 1 条文字消息"盖掉，v27-H2 实测）
+            if (stickerNote) built.messages.push({ role: 'system', content: stickerNote });
             // 酒馆自己要回头找的那几条（TauriTavern 的 Agent 系统提示词）原样留在最前面，不然它这一回合直接报错
             const host = PhonePrompt.hostOwnedMessages(eventData.chat);
             eventData.chat.splice(0, eventData.chat.length, ...host, ...built.messages);
@@ -1270,58 +1479,18 @@ function formatHHMM(totalMinutes) {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 function normalizeSmsTimes(smsArr, minBaseline = null) {
-    if (!Array.isArray(smsArr) || smsArr.length === 0) return;
-    // v0.14.69 minBaseline 支持跨回合单调时间：传入当前 thread 最后一条 time
-    // 保证本回合 baseline > 上一回合最后 time，避免 UI 时间倒序错乱
-    let i = 0;
-    while (i < smsArr.length) {
-        let j = i;
-        while (j < smsArr.length && smsArr[j].from === smsArr[i].from) j++;
-        const groupLen = j - i;
-        // 基线：优先用第一条原 TIME（合法 HH:MM），否则用当前墙钟
-        let minutes = parseHHMM(smsArr[i].time);
-        if (minutes === null) {
-            const d = new Date();
-            minutes = d.getHours() * 60 + d.getMinutes();
-        }
-        // 跨回合 baseline 单调递增：本组第一条 time <= 上一回合最后 time → 推到 +1
-        if (minBaseline !== null && minutes <= minBaseline) {
-            minutes = minBaseline + 1 + Math.floor(Math.random() * 3); // +1..+3
-        }
-        if (groupLen >= 2) {
-            for (let k = i; k < j; k++) {
-                smsArr[k].time = formatHHMM(minutes);
-                minutes += 2 + Math.floor(Math.random() * 7); // +2..+8 分钟
-            }
-        } else {
-            // 单条也要保证 > minBaseline
-            smsArr[i].time = formatHHMM(minutes);
-        }
-        // 下一组的 minBaseline 推进到本组最后 time
-        if (minBaseline !== null) minBaseline = parseHHMM(smsArr[j - 1].time);
-        i = j;
-    }
+    // v27-T 故事时间：每条往后走一两分钟，time/stamp 从故事时间来（模型填的 TIME 不用；时间只往后走，自然不倒序）
+    void minBaseline;
+    ClockHook.stampIncoming(smsArr);
 }
 
 // v0.14.37 群聊 TIME 单调重排：群聊里 N 个成员交错发言，所有 GMSG 按 emission
 // 顺序统一时间轴递增（不按 FROM 分组）。AV 多图叙事可能有 10+ 条 GMSG，间隔可
 // 比 SMS 小（群聊本就更密集），用 +0..+3 分钟更自然。
 function normalizeGroupTimes(groupArr, minBaseline = null) {
-    if (!Array.isArray(groupArr) || groupArr.length === 0) return;
-    let minutes = parseHHMM(groupArr[0].time);
-    if (minutes === null) {
-        const d = new Date();
-        minutes = d.getHours() * 60 + d.getMinutes();
-    }
-    // v0.14.69 跨回合 baseline 单调递增
-    if (minBaseline !== null && minutes <= minBaseline) {
-        minutes = minBaseline + 1 + Math.floor(Math.random() * 2);
-    }
-    for (let i = 0; i < groupArr.length; i++) {
-        groupArr[i].time = formatHHMM(minutes);
-        // 群聊节奏更密，0-3 分钟之内变化（有的连发瞬间）
-        minutes += Math.floor(Math.random() * 4);
-    }
+    // v27-T 故事时间：群聊更密，每条零到一分钟
+    void minBaseline;
+    ClockHook.stampIncoming(groupArr, { group: true });
 }
 
 // v0.14.70 ⭐⭐ 把 PHONE 块里所有 <pic prompt="long booru tags"/> 降级为 <pic/> 占位
@@ -1405,7 +1574,8 @@ let _mainGenPending = false;    // 酒馆刚开始一次正式生成、它的提
 let _lastBatch = null;      // { chatId, userIdx, sid }
 
 function onGenerationStarted(type, _opts, dryRun) {
-    if (window.__smartPhoneInternalQuietCall) return;
+    // v27-W 插件自己的内部调用只会是 quiet；他的那一回合（不是 quiet）照常记
+    if (type === 'quiet' && internalInFlight()) return;
     if (!dryRun) { _lastGenType = String(type || ''); _mainGenPending = type !== 'quiet'; }
     if (!dryRun && (type === 'regenerate' || type === 'swipe') && _lastBatch) {
         const chatId = getContext().chatId || 'default';
@@ -1585,8 +1755,10 @@ function routeGroupMessages(chatId, groupMsgs, preferOpen, sid = '') {
     for (const g of groupMsgs) {
         // 优先按当前打开的群 ID 路由（user 在群聊里发消息触发的 GMSG 都归到该群）
         let targetGroup = null;
-        if (preferOpen && currentThread && isGroupThread(currentThread)) {
-            targetGroup = State.findGroup(currentThread);
+        // 代号 Z：preferOpen 可以直接给这一回合的对话（发这一句时开着的那个群），回话回来以前他切到别的群也不归错
+        const openId = typeof preferOpen === 'string' ? preferOpen : currentThread;
+        if (preferOpen && openId && isGroupThread(openId)) {
+            targetGroup = State.findGroup(openId);
         }
         // fallback：按 GMSG.GROUP 属性精确/模糊匹配 active 群名
         if (!targetGroup && g.group) {
@@ -1611,11 +1783,13 @@ function routeGroupMessages(chatId, groupMsgs, preferOpen, sid = '') {
             type: 'text',
             content: g.content,
             time: g.time,
+            ...(g.stamp != null ? { stamp: g.stamp } : {}),   // 故事时间（v27-T）
             me: false,
             pic: g.pic,
             subjects: g.subjects, // 多角色合影时下游用
             subject: g.subject, // v0.14.41 单数 SUBJECT，A 发 B 照片时填 B
             ...(sid ? { sid } : {}),
+            ...(g.type === 'sticker' ? { type: 'sticker', sticker: g.sticker, emo: g.emo } : {}),   // 群里发的表情包（v27-H2）
         });
         byGroup.set(targetGroup.id, arr);
     }
@@ -1638,12 +1812,10 @@ function threadLastTime(chatId, tid) {
     return null;
 }
 
-/** 用户从手机发消息的时间：现在几点；这个对话最后一条比现在还晚（正文里的时间走得快）就排在它后一分钟。 */
+/** 用户从手机发消息的时间：故事时间往后走一两分钟（v27-T；只往后走，不会排到这个对话最后一条前面）。 */
 function nextSendTime(chatId, tid) {
-    const now = Protocol.nowHHMM();
-    const last = threadLastTime(chatId, tid);
-    const n = parseHHMM(now);
-    return (last !== null && n !== null && n <= last && last - n < 12 * 60) ? formatHHMM(last + 1) : now;
+    void tid;
+    return ClockHook.sendTime(chatId);
 }
 
 /** 给这一次回复收进手机的每条消息记上同一个记号，并记下是哪一回合的（重新生成时好拿掉）。 */
@@ -1663,6 +1835,8 @@ function markBatch(parsed, chatId, floorIdx) {
  * 没附手机块的回复一个字都不动。
  */
 async function onStoryMessage(ctx, idx, msg, s) {
+    ClockHook.storyTick(ctx.chatId || 'default', idx);   // v27-T 正文回了一楼，手机上的时间往后走（设置里可关）
+    schedTurn('story', idx);   // v27-S 过了一回合（正文一来一回）
     const raw = String(msg.mes || '');
     // 思考的部分留在原处不看（模型在思考里打草稿写的标签不算）
     const thinkEnd = raw.search(/<\/think(?:ing)?>/i);
@@ -1745,6 +1919,7 @@ async function onMessageReceived() {
     if (!isPhoneTurn(idx)) return onStoryMessage(ctx, idx, msg, s);
     // 这一楼已经收过了（楼层里只剩"📱 …"那一行）：消息被编辑、别的脚本改过楼层时会再进来一次，不重复处理
     if (msg.extra?.smartPhoneOriginal && Story.isPhoneStub(msg.mes)) return;
+    schedTurn('phone-ai', idx);   // v27-S 过了一回合（手机上回了一批）
 
     // v0.12.3 Bug 3 修复：先剥 <think>/<thinking> 块（DeepSeek-R1/V3 推理模型常加），
     // 再 parse PHONE 块。否则 reasoning prose 漏出来会显示在 ST 气泡里。
@@ -1771,6 +1946,8 @@ async function onMessageReceived() {
     // v0.14.44 audit fix 同 onPromptReady — 兼容 ·（buildPostOOC / buildGroupPostCommandOOC）+ ——（buildSendOOC）
     const _prevUser = idx > 0 ? ctx.chat[idx - 1] : null;
     const _userText = (_prevUser && _prevUser.is_user) ? (_prevUser.mes || '') : '';
+    // 代号 Z：这一回合是哪个对话的（发的时候记下的，不是眼下开着的；回话回来以前他可能切走了）
+    const turnThread = replyThread(ctx.chatId || 'default', lastUserFloor(idx).mes);
     // v0.14.60 NORMAL 模式已废除 — 每一回合都是 STRICT，prose 永远不应该漏到 ST 主聊天
     // 所以 prose fallback / reasoning-hint 兜底 / 占位替换全部无条件启用
     const isStrictMode = true;
@@ -1781,8 +1958,8 @@ async function onMessageReceived() {
 
     // v0.14.46 Prose fallback — lenient parser 抓不到 + STRICT 模式 + 已知收件人时启用
     // 把 AI 写的散文里第一段对话 / 第一句话合成 SMS 塞进手机 UI，让 ST 主聊天不残留散文
-    if (!parsed && isStrictMode && currentThread && !isGroupThread(currentThread) && msg.mes) {
-        const synthesized = Protocol.synthesizeSmsFromProse(msg.mes, currentThread, Protocol.nowHHMM());
+    if (!parsed && isStrictMode && turnThread && !isGroupThread(turnThread) && msg.mes) {
+        const synthesized = Protocol.synthesizeSmsFromProse(msg.mes, turnThread, Protocol.nowHHMM());
         if (synthesized) {
             // 包装成完整 PHONE 块再走标准解析 — 保证 metadata（SUBJECT 等）走同一路径
             parsed = Protocol.parsePhoneFromMessage(`<PHONE>${synthesized}</PHONE>`);
@@ -1820,6 +1997,9 @@ async function onMessageReceived() {
         }
         return;
     }
+
+    // 代号 Z：她们（固定女角色、网友）回的文字气泡换机器人词（lib/robot-scrub.js；他的话、图片标签、表情包、名字不碰）
+    try { RobotScrub.scrubReply(parsed, { userName: ctx.name1 || '' }); } catch (e) { console.warn('[smart-phone] 回话换词没成', e); }
 
     // Rescue <pic> tags the AI placed in prose (outside PHONE block) — assign them to SMS
     // messages that don't already have a pic, so images still appear in the phone UI.
@@ -1879,7 +2059,7 @@ async function onMessageReceived() {
 
     // v0.14.69 计算当前 thread 最后一条消息的 time，作 normalize baseline
     // 保证跨回合时间单调递增（避免 AI 第二回合从 10:31 起、UI 显示乱序）
-    const lastTimeHere = threadLastTime(chatId, currentThread);
+    const lastTimeHere = threadLastTime(chatId, turnThread);
 
     if (parsed.sms?.length) {
         stripStageFromPic(parsed.sms);
@@ -1918,7 +2098,12 @@ async function onMessageReceived() {
         }
     }
     // 0.25 暗格楼主私聊：要照片的回合换成插件定好的 12 张、一段话对一张；不要照片的拿掉图（lib/dark-op.js，代理 D）
-    if (parsed.sms?.length && Story.parsePhoneRequest(_userText)?.kind === 'sms') darkOpAfterReply(parsed, chatId, currentThread, idx);
+    // （代号 Z：这三处认的都是发这一句时的对话 turnThread，不是回话回来时他开着的那个）
+    if (parsed.sms?.length && Story.parsePhoneRequest(_userText)?.kind === 'sms') darkOpAfterReply(parsed, chatId, turnThread, idx);
+    // 0.26 这一回合是叫暗格楼主发帖的：回完在后台把帖子写出来，卡片丢进这个对话（代理 A）
+    if ((parsed.sms?.length || parsed.group?.length) && turnThread) DarkOffer.afterReply(chatId, isGroupThread(turnThread) ? { groupId: turnThread } : { thread: turnThread });
+    // 0.26 "上次那张"那一回合：把原图贴在她这一回合的消息上，模型写的图不画（lib/photo-prov.js，v27-G）
+    PhotoProv.applyResend(parsed, chatId, State.getChatState(chatId), { target: turnThread || '' });
 
     // Phase D — pending command-character post: splice user images into matching post & flag for auto-reply
     // v0.14.29: 同回合附带 AI 输出的 inline COMMENT 标签作为 NPC 评论挂到主帖（消除以前
@@ -2179,14 +2364,14 @@ async function onMessageReceived() {
     // group / hongbao / voice currently routed into threads as well
     if (parsed.hongbao?.length) State.appendMessages(chatId, parsed.hongbao);
     if (parsed.voice?.length) State.appendMessages(chatId, parsed.voice);
-    if (parsed.group?.length) routeGroupMessages(chatId, parsed.group, true, batchSid);
+    if (parsed.group?.length) routeGroupMessages(chatId, parsed.group, turnThread ? (isGroupThread(turnThread) ? turnThread : false) : true, batchSid);
     // 12-19 这一回合记进索引（lib/journal.js）。发出去时记过一条只有他那句话的，这里按同一层楼换成带她回话的；
     // 重新生成、换一条也是同一层楼，换掉旧的那条
     try {
         const jreq = Story.parsePhoneRequest(lastUserFloor(idx).mes);
         if (jreq) {
             const jg = (jreq.kind === 'group' || jreq.kind === 'grouppic')
-                ? ((State.load().groups || []).find(x => x.name === jreq.group && !x.deletedAt) || (currentThread && isGroupThread(currentThread) ? State.findGroup(currentThread) : null))
+                ? ((State.load().groups || []).find(x => x.name === jreq.group && !x.deletedAt) || (turnThread && isGroupThread(turnThread) ? State.findGroup(turnThread) : null))
                 : null;
             const jpost = jreq.kind === 'post' ? ([...(parsed.moments || []), ...(parsed.forum || []), ...(parsed.xhs || [])].find(p => p.commandedByUser) || null) : null;
             Journal.logTurn(chatId, { req: jreq, parsed, post: jpost, ref: `floor:${idx}`, group: journalGroup(jg) });
@@ -2227,15 +2412,16 @@ async function onMessageReceived() {
     // 污染下回合心智，导致 SFW 场景也输出 NSFW prompt）
     if (msg.mes && msg.mes !== '📱' && /<PHONE>|<SMS\b|<GMSG\b|<MOMENTS\b|<XHS_POST\b|<FORUM_POST\b|<NPC_PROFILE\b/i.test(msg.mes)) {
         if (!msg.extra) msg.extra = {};
-        msg.extra.smartPhoneOriginal = _stripPicPromptForHistory(msg.mes);
-        msg.extra.smartPhoneThread = currentThread || '__global__';
+        // 代号 Z：她们的字照手机上显示的换过机器人词再存（下一回合模型看到的自己说过的话跟手机上一样）；对话认发这一句时的那个
+        msg.extra.smartPhoneOriginal = RobotScrub.scrubPhoneBlock(_stripPicPromptForHistory(msg.mes), { userName: ctx.name1 || '' });
+        msg.extra.smartPhoneThread = turnThread || '__global__';
     } else if (proseFallbackUsed && parsed) {
         // prose fallback：从 parsed 重建干净 PHONE 块给 AI 看（pic 也走 placeholder）
         const rebuilt = _rebuildPhoneBlockFromParsed(parsed);
         if (rebuilt) {
             if (!msg.extra) msg.extra = {};
             msg.extra.smartPhoneOriginal = rebuilt;
-            msg.extra.smartPhoneThread = currentThread || '__global__';
+            msg.extra.smartPhoneThread = turnThread || '__global__';
         }
     }
 
@@ -2408,13 +2594,20 @@ function enterBubbleEditMode(bubble) {
  * @param {string} [o.shown] 气泡里显示的字（转帖时只有用户说的那一句）
  * @param {object} [o.forward] 转发的帖子：{platform, postId, pfName, author, title, snippet, thumb, n}，气泡里画成一张能点的卡片
  */
-async function handleSendSMS(text, { keepNote = false, shown = null, forward = null, relay = null } = {}) {
+async function handleSendSMS(text, { keepNote = false, shown = null, forward = null, relay = null, sticker = null } = {}) {
     if (!text || !currentThread) return;
+    // v27-Q2 酒馆没连上模型：手机回合要经酒馆的发送按钮，没连上时按钮藏着、什么都不生成。先说一声，这条不存、输入框里的字留着
+    if (document.querySelector('#send_form')?.classList.contains('no-connection') || getContext().onlineStatus === 'no_connection') {
+        toastr.warning('酒馆还没连上模型，先在酒馆里连好再发');
+        return;
+    }
+    schedTurn('phone-user');   // v27-S 过了一回合（手机上他发了一条）
     // 上一回"把帖子转给她看"的交代只管那一回合
     if (!keepNote) pendingTurnNote = null;
     const ctx = getContext();
     const chatId = ctx.chatId || 'default';
     const time = nextSendTime(chatId, currentThread);
+    noteSentThread(chatId, currentThread);   // 回话回来时认这个对话（代号 Z）
 
     // v0.14.0 群聊分支
     if (isGroupThread(currentThread)) {
@@ -2434,6 +2627,7 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
             from: ctx.name1 || '我',
             type: 'text', content: shown ?? text, time, me: true,
             ...(forward ? { forward } : {}),
+            ...(sticker ? { type: 'sticker', sticker } : {}),   // 他发的表情包（v27-H2）
         }]);
 
         const input = phoneRoot?.querySelector('#phone-input');
@@ -2448,6 +2642,7 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
         });
         const safeOoc = Protocol.makeRequestSafe(ooc);
         const groupLabel = forward ? `${shown || ''}〔转发了${forward.pfName || ''}的一帖〕` : text;
+        DarkOffer.beforeSend(chatId, { groupId: currentThread, text: (forward || sticker) ? '' : text });   // 群里叫暗格楼主发帖（代理 A）
         journalSent(chatId, { kind: 'group', group: group.name, text: groupLabel }, group);
         ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'group', group: group.name, text: groupLabel })} <Request: ${safeOoc}>`);
         ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -2472,6 +2667,7 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
         me: true,
         ...(forward ? { forward } : {}),
         ...(relay ? { relay } : {}),
+        ...(sticker ? { type: 'sticker', sticker } : {}),   // 他发的表情包（v27-H2）
     }]);
 
     const input = phoneRoot?.querySelector('#phone-input');
@@ -2526,7 +2722,7 @@ function openRelayModal({ fromThread, msgIdx = [], imageUrls = [] }) {
         if (!m) continue;
         const who = m.me ? userName : fromThread;
         if (m.pic) {
-            const url = (typeof picUrlCache.get(m.pic) === 'string' ? picUrlCache.get(m.pic) : '') || State.getPicUrl(chatId, m.pic) || '';
+            const url = (typeof picUrlCache.get(m.pic) === 'string' ? picUrlCache.get(m.pic) : '') || State.getPicUrl(chatId, m.pic) || (/^(https?:|data:image\/|\/)/i.test(String(m.pic)) ? m.pic : '');   // 再发一遍的原图存的是地址（v27-G）
             if (m.content) items.push({ kind: 'text', who, text: cut(m.content, 300) });
             if (url) items.push({ kind: 'image', who, url });
         } else if (m.forward) {
@@ -2586,7 +2782,7 @@ async function sendRelay({ chatId, fromThread, target, say, items }) {
     if (!tgtC) return;
     // 照片里是什么：从当初画它的标签里读出来，写给收到的人看
     const noted = items.map(it => (it.kind === 'image'
-        ? { ...it, note: imageNote(chatId, [it.url]).replace(/^图\d+：/, '') }
+        ? { ...it, note: imageNote(chatId, [it.url], undefined, { prov: true }).replace(/^图\d+：/, '') }   // 带上照片的来历（v27-G）
         : it));
     const brief = Social.relayBrief(noted, fromThread, userName);
     pendingTurnNote = {
@@ -3044,6 +3240,7 @@ async function handleForumRefresh() {
     let worldContextText = '';
     if (worldCtxEntries.length) worldContextText = await WB.fetchWorldContextText(worldCtxEntries, { maxCharsPerEntry: 800 });
     const posts = await generateFreshPosts(chatId, ctx, worldContextText);
+    if (Regulars.notePostedAll(State.getChatState(chatId), posts, 'forum')) State.save();   // 关注的人发了新帖（v27-F）
     if (posts.length) { toastr.success(`新增 ${posts.length} 条帖子`); rerender(); }
     else toastr.warning('生成失败（检查手机 API 配置）');
     // 四回里有一回，刷到卡里某个女人自己用小号发的私房照（window.__smartPhone_selfPostChance 测试时用来调概率）
@@ -3187,36 +3384,232 @@ function darkFriends(chatId) {
 }
 function darkWomanInfo(chatId, name) {
     if (!name) return null;
-    return darkForumWomen().find(x => x.name === name) || darkFriends(chatId).find(x => x.name === name) || { name, profile: '' };
+    // 不在这张卡世界书里的联系人（别的卡导进来、拉进了同一个群）：照她联系人上的档案，不给空的（空的话写帖子的模型会借前几帖的行当，Q1）
+    const c = State.findContact(name);
+    return darkForumWomen().find(x => x.name === name) || darkFriends(chatId).find(x => x.name === name) || { name, profile: c ? String(contactText(c) || c.note || '').replace(/\s+/g, ' ').slice(0, 700) : '' };
 }
 
-async function handleDarkRefresh(wantWoman = '') {
+/**
+ * 刷帖（v27-B）：一次选几个人出几帖（lib/dark-batch.js 同时最多写 3 帖），帖子写好就排队画图（lib/dark-draw.js）。
+ * @param {string|string[]} want 名字的数组（'' 是"随便来一帖"）；老的调法传一个名字（'' = 随便刷）也照旧
+ */
+function handleDarkRefresh(want = '') {
+    const chatId = getContext().chatId || 'default';
+    if (!darkForumWomen().length) { toastr.warning('这张卡的世界书里没认出人物，论坛上刷不到她们'); return; }
+    const names = (Array.isArray(want) ? want : [want]).map(x => String(x || ''));
+    DarkBatch.start(chatId, names.map(n => ({ want: n })));
+}
+
+/** 写一帖（DarkBatch 调；同时最多 3 个）。每个人出的是她那条连载的下一回，规矩照 lib/dark-series.js。 */
+async function darkWriteOne(chatId, job) {
     const ctx = getContext();
-    const chatId = ctx.chatId || 'default';
-    const women = darkForumWomen();
-    if (!women.length) { toastr.warning('这张卡的世界书里没认出人物，论坛上刷不到她们'); return; }
-    if (getDarkMeta().busy) return;
-    setDarkMeta({ busy: 'post', want: wantWoman });
-    rerender();
-    try {
-        const forum = await darkForumEntry();
-        const posts = darkPosts(chatId);
-        // 这回刷谁：点名的就是她；没点名的，一半的时候刷到某个楼主跟她的下一回（规矩见 lib/dark-series.js）
-        const cs = State.getChatState(chatId);
-        const recent = posts.filter(p => p.kind === 'npc').slice(-4).reverse();
-        const target = DarkSeries.pickDarkTarget({ women, cs, wantWoman, lastWoman: recent[0]?.woman || '' });
-        const post = await generateDarkPost({
-            women, userName: ctx?.name1 || '他', forum, wantWoman: target.name, earlier: target.earlier, line: target.line, recent,
-        });
-        if (post) { posts.push(post); DarkSeries.recordDarkRound(cs, post); State.save(); }
-        else toastr.warning('这回没刷出来（看看手机 API 设置，或者再点一次）');
-    } catch (e) {
-        console.error('[smart-phone 匿名论坛]', e);
-        toastr.error('刷帖出错了：' + String(e?.message || e).slice(0, 80));
-    } finally {
-        setDarkMeta({ busy: '' });
-        rerender();
+    let women = darkForumWomen();
+    if (!women.length) throw new Error('这张卡的世界书里没认出人物');
+    const forum = await darkForumEntry();
+    const posts = darkPosts(chatId);
+    const cs = State.getChatState(chatId);
+    const recent = posts.filter(p => p.kind === 'npc').slice(-4).reverse();
+    // "随便来一帖"：避开这一批里点了名、正在写的那几个人（不然两帖写的是同一个人的同一回）
+    if (!job.want) {
+        const busy = new Set(DarkBatch.busyNames(chatId));
+        const rest = women.filter(w => !busy.has(w.name));
+        if (rest.length) women = rest;
     }
+    // 这回刷谁：点名的就是她；没点名的，一半的时候刷到某个楼主跟她的下一回
+    const target = DarkSeries.pickDarkTarget({ women, cs, wantWoman: job.want, lastWoman: recent[0]?.woman || '' });
+    // 同一批同时写的几帖互相看不到：构图、由头在 generateDarkPost 里避开同批抽走的；网名交给后开工的避开，写好以后还撞就换一个
+    if (!darkBatchMemo.has(chatId)) darkBatchMemo.set(chatId, { shots: [], hooks: [], names: [] });
+    const batch = darkBatchMemo.get(chatId);
+    try {
+        const post = await generateDarkPost({
+            women, userName: ctx?.name1 || '他', forum, wantWoman: target.name, earlier: target.earlier, line: target.line, recent, batch,
+        });
+        if (post) {
+            const taken = new Set([...batch.names, ...recent.map(p => p.author)]);
+            if (!target.line && (post.series?.n || 1) === 1 && taken.has(post.author)) {
+                // 备用网名按这一帖楼主的族裔那一边挑（欧美楼主不拿中国人的网名；代号 X，lib/net-race.js 的 spareNick）
+                for (const p of darkPosts(chatId)) if (p?.author) taken.add(p.author);
+                const spare = NetRace.spareNick(post.opRace || '', taken);
+                if (spare) post.author = spare;
+            }
+            batch.names.push(post.author);
+        }
+        return post;
+    } finally {
+        // 这一批都写完了（没有排着、正在写的）：下一批重新记
+        setTimeout(() => { if (!DarkBatch.jobsOf(chatId).some(j => j.status !== 'failed')) darkBatchMemo.delete(chatId); }, 0);
+    }
+}
+const darkBatchMemo = new Map();   // chatId → 这一批同时写的几帖已经用掉的 { shots, hooks, names }
+// 同批两帖楼主撞了网名时的备用网名：挪到 lib/net-race.js 的 SPARE_NICKS（按族裔分组，代号 X）
+
+DarkBatch.setup({
+    getCs: (chatId) => State.getChatState(chatId),
+    write: darkWriteOne,
+    onPost: (chatId, post, job) => {
+        const cs = State.getChatState(chatId);
+        darkPosts(chatId).push(post);
+        DarkSeries.recordDarkRound(cs, post);
+        Regulars.notePosted(cs, post, 'dark');   // notePosted：关注的楼主出了下一回进通知（v27-F）
+        State.save();
+        // 写好就排上；一次刷了几帖的，等这一批都写好一起编提示词再画（lib/dark-draw.js 开头）
+        DarkDraw.enqueuePost(chatId, post.id, job?.batch ? { batch: job.batch } : {});
+    },
+    onBatchClose: (chatId, batch) => DarkDraw.closeBatch(chatId, batch),
+    // 正在写、写好、写失败：只在他看着暗格列表时重画（看帖子、打字的时候不打断他）
+    onChange: (chatId) => {
+        if (currentApp === 'darkforum' && getDarkView() === 'feed' && (getContext().chatId || 'default') === chatId) rerender();
+    },
+});
+
+/**
+ * 后台画一张暗格帖子的图（DarkDraw 调）。跟 triggerPicSlots 走同一条路：同一个 hint、同一个 picUrlCache、
+ * 画好写进 cs.picUrls（详情页的格子、相册、转发都认这个）。这张已经在画（详情页的格子、重画按钮先交的）就等那一个，不另交。
+ */
+/**
+ * 画暗格帖子一张图交给画图插件的参数。先编提示词（darkWarmPost）和真画（darkDrawOne）用的是这同一份，
+ * 两次拼出来的提示词才一模一样、编好的才取得到（"第几回的表情""露不露脸"都写在 pic 标签里，标签也是同一个）。
+ */
+function darkPicOpt(post, picTag) {
+    const context = darkPicContext(post);
+    // 两人帖（代理 A）：每张图照它标签里的 SUBJECT 画
+    const who = Social.picAttr(picTag, 'SUBJECT') || post.woman;
+    const hint = who ? { from: who, context, source: 'darkforum', reroll: false } : { context, source: 'darkforum', reroll: false };
+    // 两人同框的（pic 标签上带 SUBJECTS="甲,乙"）走合影那一路
+    const subjects = String(Social.picAttr(picTag, 'SUBJECTS') || '').split(/[,，、]/).map(s => s.trim()).filter(Boolean);
+    return { hint, subjects, contacts: State.load().contacts };
+}
+
+/**
+ * 这几帖还没画的图一次编完提示词（画图插件 warmPicTags，一次调用 = 文字编码器进出一次；合影那一路不走先编）。
+ * groups = [{ post, items: [{ idx, tag }] }]。老版本画图插件没有这个入口就不编。
+ */
+function darkWarmPost(chatId, groups) {
+    const sig = window.smartImageGen;
+    if (typeof sig?.warmPicTags !== 'function') return null;
+    const list = [];
+    for (const { post, items } of groups || []) {
+        for (const { tag } of items) {
+            const { hint, subjects, contacts } = darkPicOpt(post, tag);
+            if (subjects.length > 1) continue;
+            list.push({ tag, opt: { contacts, hint } });
+        }
+    }
+    return list.length >= 2 ? sig.warmPicTags(list) : null;
+}
+
+/** 这一帖的图值不值得先编（等一批）：画它的模型要是文字编码器单独一个文件、电脑上装了节点。问不了就当值得（多等一会儿，不会画错）。 */
+async function darkCanWarm(chatId, post) {
+    const sig = window.smartImageGen;
+    if (typeof sig?.warmPicTags !== 'function') return false;
+    if (typeof sig.canWarmFor !== 'function') return true;
+    const names = [...new Set(readPostImages(post).map(t => Social.picAttr(t, 'SUBJECT')).filter(Boolean).concat(post.woman ? [post.woman] : []))];
+    try { return !!(await sig.canWarmFor(names)); } catch { return true; }
+}
+
+function darkDrawOne(chatId, post, idx, picTag) {
+    const cached = picUrlCache.get(picTag);
+    if (typeof cached === 'string' && cached) return Promise.resolve(cached);
+    if (cached instanceof Promise) return cached;
+    const persisted = State.getPicUrl(chatId, picTag);
+    if (persisted) return Promise.resolve(persisted);
+    const sig = window.smartImageGen;
+    const { hint, subjects, contacts } = darkPicOpt(post, picTag);
+    const run = subjects.length > 1 && sig?.generateGroupPicTag
+        ? sig.generateGroupPicTag(picTag, { contacts, subjects, hint })
+        : sig.generateFromPicTag(picTag, { contacts, hint });
+    const promise = Promise.resolve(run)
+        .then((url) => {
+            picUrlCache.set(picTag, url);
+            if (url) {
+                imgProbe.delete(url);
+                State.setPicUrl(chatId, picTag, url);
+                State.attachFeedPostImage(chatId, 'dark', post.id, idx, url);
+            }
+            return url;
+        })
+        .catch((err) => { picUrlCache.delete(picTag); throw err; });
+    picUrlCache.set(picTag, promise);
+    return promise;
+}
+
+DarkDraw.setup({
+    currentChatId: () => getContext()?.chatId || '',
+    getCs: (chatId) => State.getChatState(chatId),
+    save: () => State.save(),
+    ready: () => typeof window.smartImageGen?.generateFromPicTag === 'function',
+    draw: darkDrawOne,
+    warm: darkWarmPost,
+    canWarm: darkCanWarm,
+});
+// 画好一张、停了：列表上只改这一帖的"图 N/12"和小图
+DarkDraw.onProgress((chatId, postId) => {
+    if (currentApp !== 'darkforum' || !phoneRoot) return;
+    if ((getContext().chatId || 'default') !== chatId) return;
+    const screen = phoneRoot.querySelector('#smart-phone-screen');
+    if (getDarkView() === 'feed') { paintDarkDraw(screen, chatId, postId); return; }
+    // 帖子详情页：还没轮到的格子跟着改那一句（等这一批 → 正在准备画图 → 排着队）
+    if (getDarkDetailId() !== postId) return;
+    const text = darkQueuedText(DarkDraw.status(chatId, postId));
+    screen?.querySelectorAll('.phone-image-slot.phone-pic-queued[data-feed-platform="dark"]').forEach((s) => { if (s.dataset.feedPostId === postId) s.textContent = text; });
+});
+/** 暗格帖子里还没轮到的那张图上写的一句。 */
+function darkQueuedText(st) {
+    // 窄屏三列格子：样式里只在标点处折行（style.css 的 .phone-pic-queued），所以每句在中间留一个逗号（Q1）
+    if (st === 'held') return '等这一批写好，一起画';
+    if (st === 'warming') return '正在准备画图…';
+    return '排着队，轮到就画';
+}
+// 点了"停止画图"（停止按钮、画图插件设置里的都算）：暗格排着的全停
+window.addEventListener('smartImageGen:stopped', () => { DarkDraw.stopAll(getContext()?.chatId || ''); });
+// 页面刚打开、换了聊天：接着画这个聊天排着的（画好的按 cs.picUrls 认，不重画）
+eventSource.on(event_types.CHAT_CHANGED, () => { DarkDraw.resume(getContext()?.chatId || ''); });
+if (event_types.APP_READY) eventSource.on(event_types.APP_READY, () => { DarkDraw.resume(getContext()?.chatId || ''); });
+
+/**
+ * 暗格帖子详情页的格子（triggerPicSlots 调）：这帖的 12 张归 DarkDraw 排队画，格子只等结果。
+ * 排着队的写"排着队"，轮到了"正在画… N 秒"；停了的是"还没画，点一下画"，点了这一帖接着画。
+ * @returns {boolean} 归它管（true 时 triggerPicSlots 不再自己画）
+ */
+function darkSlot(slot, picTag, screen) {
+    const chatId = getContext().chatId || 'default';
+    const postId = slot.dataset.feedPostId;
+    const w = DarkDraw.watch(chatId, postId, picTag);
+    if (!w) return false;
+    const scr = () => slot.closest('#smart-phone-screen') || screen;
+    const again = () => {
+        DarkDraw.bump(chatId, postId);
+        // 这一帖别的格子也是"还没画"：一起放开
+        scr().querySelectorAll('.phone-image-slot.phone-pic-stopped[data-feed-platform="dark"]').forEach((s) => {
+            if (s.dataset.feedPostId !== postId) return;
+            s.classList.remove('phone-pic-stopped');
+            s.removeAttribute('data-loaded');
+        });
+        triggerPicSlots(scr());
+    };
+    if (w.stopped) { picStartedAt.delete(picTag); showPicStopped(slot, again); return true; }
+    let stop = null;
+    if (!w.running) { slot.classList.add('phone-pic-queued'); slot.textContent = darkQueuedText(DarkDraw.status(chatId, postId)); }
+    w.started.then(() => {
+        if (!slot.isConnected || slot.querySelector('img')) return;
+        slot.classList.remove('phone-pic-queued');
+        stop = showPicWorking(slot, picTag);
+    });
+    w.done.then((url) => {
+        stop?.();
+        picStartedAt.delete(picTag);
+        if (!slot.isConnected) return;
+        slot.classList.remove('phone-pic-queued');
+        if (url) { slot.innerHTML = `<img src="${escapeHtml(url)}" class="phone-pic">`; applySelectionToResolvedCell(slot.closest('.phone-img-cell'), url); }
+        else showPicFailed(slot, picTag, screen, '没有拿到图');
+    }, (err) => {
+        stop?.();
+        if (!slot.isConnected) return;
+        slot.classList.remove('phone-pic-queued');
+        if (err?.stopped) { picStartedAt.delete(picTag); showPicStopped(slot, again); }
+        else showPicFailed(slot, picTag, screen, err?.message || err);
+    });
+    return true;
 }
 
 async function handleDarkSubmit({ nick, title, body, woman, mode, shot, showFace }) {
@@ -3234,7 +3627,7 @@ async function handleDarkSubmit({ nick, title, body, woman, mode, shot, showFace
         title: title || body.slice(0, 20), content: body,
         woman: woman || '', mode: woman ? (mode || 'cuck') : '', showFace: !!showFace, shot: woman ? s.id : '',
         photoNote: '', pic: null,
-        replies: [], time: Protocol.nowHHMM(), date: `${now.getMonth() + 1}-${now.getDate()}`, likes: 0,
+        replies: [], time: Protocol.nowHHMM(), date: `${now.getMonth() + 1}-${now.getDate()}`, stamp: ClockHook.stampNow(chatId), likes: 0,
     };
     const face = showFace ? '露着脸' : '眼睛打着黑条';
     if (picked.length) {
@@ -3275,11 +3668,14 @@ async function handleDarkSubmit({ nick, title, body, woman, mode, shot, showFace
  * 点"刷新回复"。
  * 用户自己的帖：来几条新回复。别人的帖：头一回刷，楼主回来更新（带一两张事后的照片）；之后再刷只有文字回复。
  */
-async function darkMoreReplies(postId) {
+// want（v27-E）：帖子攒着几条新回复，点开时只要这几条，多写的去掉；返回这回加了几条
+async function darkMoreReplies(postId, { want = 0 } = {}) {
     const ctx = getContext();
     const chatId = ctx.chatId || 'default';
     const post = darkPosts(chatId).find(p => p.id === postId);
-    if (!post || getDarkMeta().busy) return;
+    if (!post || getDarkMeta().busy) return 0;
+    if (!Array.isArray(post.replies)) post.replies = [];
+    const before = post.replies.length;
     setDarkMeta({ busy: 'replies' });
     rerender();
     try {
@@ -3301,12 +3697,14 @@ async function darkMoreReplies(postId) {
             if (update || replies.length) { post.likes = (post.likes || 0) + (replies.length + 2) * (5 + Math.floor(Math.random() * 20)); State.save(); }
             else toastr.warning('这回没等到回复（看看手机 API 设置）');
         }
+        if (want > 0 && post.replies.length > before + want) { post.replies.splice(before + want); State.save(); }   // v27-E
     } catch (e) {
         console.error('[smart-phone 匿名论坛]', e);
     } finally {
         setDarkMeta({ busy: '' });
         rerender();
     }
+    return Math.max(0, post.replies.length - before);
 }
 
 async function handleDarkReply(postId, text) {
@@ -3370,6 +3768,7 @@ const PLATFORM_NAME = { moments: '朋友圈', forum: '贴吧', xhs: '小红书',
 function picTagOfUrl(chatId, url) {
     if (!url) return null;
     const cs = State.getChatState(chatId);
+    { const shotTag = ChatShot.tagForUrl(cs, url); if (shotTag) return shotTag; }   // 聊天截图：说清是谁跟谁的聊天（v27-P）
     const abs = (u) => { try { return new URL(u, location.href).href; } catch { return String(u || ''); } };
     const want = abs(url);
     let tag = null;
@@ -3383,26 +3782,62 @@ function picTagOfUrl(chatId, url) {
     }
     return tag;
 }
-/** 一组图里是什么，写成一句话给回帖的模型看。 */
-function imageNote(chatId, images, max) {
-    return Social.describeImages(images, (u) => picTagOfUrl(chatId, u), max);
+/**
+ * 一组图里是什么，写成一句话给回帖的模型看。
+ * o.prov：每张后面再带上它的来历（"这是她昨天在私聊里发给他的自拍"）——只给转给她看、转发聊天记录这种
+ * 收到的人认得出这张图的地方用；帖子下面回帖的网友不该知道，不带（lib/photo-prov.js，v27-G）。
+ */
+function imageNote(chatId, images, max, o = {}) {
+    const note = Social.describeImages(images, (u) => picTagOfUrl(chatId, u), max);
+    if (!o.prov || !note) return note;
+    const prov = PhotoProv.provLines(State.getChatState(chatId), images, { userName: getContext().name1 || '他' });
+    if (!prov) return note;
+    // 来历放在前面：后面画面里的词长，转发聊天记录那一条整句会被截短
+    return images.length === 1 ? note.replace(/^(图\d+：)?/, (m) => `${m}来历：${prov}。画面：`) : `来历：${prov}。${note}`;
 }
-/** 这个聊天里她们发过、已经画出来的图：[{url, from}]，新的在前。 */
+/**
+ * 这个聊天里画出来的图：[{url, from, bucket, prov}]，眼前这个对话里的在前，其余新的在前。
+ * bucket 是相册里按来源分的那一层（PhotoProv.BUCKETS：她们自拍的 / 帖子里的 / 别人拍的 / 聊天截图 / 你的）。
+ */
 function allChatImages(chatId) {
     const cs = State.getChatState(chatId);
-    const out = [];
-    const seen = new Set();
-    const add = (pic, from) => {
-        if (!pic) return;
-        let url = picUrlCache.get(pic);
-        if (typeof url !== 'string') url = State.getPicUrl(chatId, pic) || null;
-        if (typeof url === 'string' && url && !seen.has(url)) { seen.add(url); out.push({ url, from }); }
-    };
-    const cur = currentThread && !isGroupThread(currentThread) ? currentThread : '';
-    const names = Object.keys(cs.threads || {}).sort((a, b) => (a === cur ? -1 : b === cur ? 1 : 0));
-    for (const name of names) for (const m of (cs.threads[name] || []).slice().reverse()) { add(m.pic, name); (m.images || []).forEach(p => add(p, name)); }
-    for (const [gid, msgs] of Object.entries(cs.groupThreads || {})) for (const m of (msgs || []).slice().reverse()) add(m.pic, m.from || State.findGroup(gid)?.name || '群');
-    return out.slice(0, 60);
+    const userName = getContext().name1 || '他';
+    const here = currentThread ? (isGroupThread(currentThread) ? `group:${currentThread}` : `sms:${currentThread}`) : '';
+    const recs = PhotoProv.list(cs).filter(r => r.url);
+    const ordered = [...recs.filter(r => here && r.where.includes(here)), ...recs.filter(r => !(here && r.where.includes(here)))];
+    return ordered.slice(0, 120).map(r => ({
+        url: r.url,
+        from: r.byName || r.src?.author || (r.who || [])[0] || '',
+        who: r.who || [],
+        bucket: PhotoProv.bucketOf(r),
+        prov: PhotoProv.sentence(cs, r, { userName }),
+    }));
+}
+/**
+ * 发出去之前：他这句是不是在要一张已经有的图（"上次那张""酒店那张"），是的话定好发哪张（lib/photo-prov.js）。
+ * 暗格楼主的私聊照 lib/dark-op.js 的办法走；转帖、叫她发帖、群聊生图的回合不算。
+ * @returns {boolean} true = 这一回合发原图、不画新的
+ */
+function photoResendPlan(chatId, said, { forward = false, darkPhoto = null, lastUserTxt = '' } = {}) {
+    const cs = State.getChatState(chatId);
+    const userName = getContext().name1 || '他';
+    const own = String(said || '').split('〔转发聊天记录〕')[0].trim();
+    const skip = () => { PhotoProv.planResend(chatId, cs, { said: '' }); return false; };
+    try {
+        if (!own || forward || darkPhoto !== null || !currentThread || /命令角色发帖|实时群聊生图指令/.test(lastUserTxt)) return skip();
+        if (isGroupThread(currentThread)) {
+            const g = State.findGroup(currentThread);
+            if (!g) return skip();
+            const members = groupMembersHere(g, chatId).map(m => m.nameSnapshot);
+            return PhotoProv.planResend(chatId, cs, { said: own, groupId: g.id, groupName: g.name, members, names: members, userName });
+        }
+        if (DarkOp.isDarkOp(State.findContact(currentThread))) return skip();
+        const names = (State.load().contacts || []).map(c => c.name).filter(Boolean);
+        return PhotoProv.planResend(chatId, cs, { said: own, thread: currentThread, names, userName });
+    } catch (e) {
+        console.warn('[smart-phone] 找旧照片没成', e);
+        return skip();
+    }
 }
 
 function netFriendsOf(chatId) {
@@ -3411,6 +3846,28 @@ function netFriendsOf(chatId) {
 /** 相册里能拍的人：卡里的固定角色 + 这个聊天里网上认识的女人。 */
 function albumPeople(chatId) {
     return [...getActiveBookContactsForFeed().map(c => c.name), ...netFriendsOf(chatId).filter(c => c.netData?.gender !== '男').map(c => c.name)];
+}
+/** 选图面板上"已经有的图"那一层：按来源分（她们自拍的 / 帖子里的 / 别人拍的 / 聊天截图 / 你的），再按照片里是谁筛（v27-G）。 */
+function pickerSourceBar(imgs, people) {
+    const count = (b) => imgs.filter(x => x.bucket === b).length;
+    const tabs = [['all', `全部 ${imgs.length}`], ...PhotoProv.BUCKETS.filter(([b]) => count(b) > 0).map(([b, l]) => [b, `${l} ${count(b)}`])];
+    const inPics = people.filter(n => imgs.some(x => (x.who || []).includes(n)));
+    return `<div class="sp-pk-src-bar">${tabs.map(([b, l], i) => `<button type="button" class="phone-btn sp-pk-src${i === 0 ? ' active' : ''}" data-b="${b}">${escapeHtml(l)}</button>`).join('')}
+        ${inPics.length ? `<select class="phone-select sp-pk-src-who"><option value="">谁都行</option>${inPics.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('')}</select>` : ''}</div>`;
+}
+function bindPickerSourceBar(modal) {
+    let b = 'all', who = '';
+    const apply = () => modal.querySelectorAll('.sp-pk-chat').forEach(c => {
+        const okB = b === 'all' || c.dataset.b === b;
+        const okW = !who || (c.dataset.who || '').split('|').includes(who);
+        c.style.display = okB && okW ? '' : 'none';
+    });
+    modal.querySelectorAll('.sp-pk-src').forEach(btn => btn.addEventListener('click', () => {
+        b = btn.dataset.b;
+        modal.querySelectorAll('.sp-pk-src').forEach(x => x.classList.toggle('active', x === btn));
+        apply();
+    }));
+    modal.querySelector('.sp-pk-src-who')?.addEventListener('change', (e) => { who = e.target.value; apply(); });
 }
 
 const ALBUM_KINDS = [
@@ -3462,9 +3919,10 @@ function openImagePicker({ max = 8, initial = [], title = '选图', onDone }) {
             <div class="phone-forward-body">
                 <div class="pf-cmd-section-label"><b id="sp-pk-count"></b>（最多 ${max} 张）</div>
                 <div id="sp-pk-picked" class="pf-images"></div>
-                <div class="pf-cmd-section-label">聊天里她们发过的图：点一下选上，再点一下拿掉</div>
+                <div class="pf-cmd-section-label">聊天、帖子里已经有的图：点一下选上，再点一下拿掉</div>
+                ${chatImgs.length ? pickerSourceBar(chatImgs, people) : ''}
                 ${chatImgs.length
-                    ? `<div class="pf-cmd-image-grid">${chatImgs.map(x => `<div class="pf-img-cell pf-cmd-img-cell sp-pk-chat" data-url="${escapeHtml(x.url)}" title="${escapeHtml(x.from || '')}"><img src="${escapeHtml(x.url)}" loading="lazy"></div>`).join('')}</div>`
+                    ? `<div class="pf-cmd-image-grid">${chatImgs.map(x => `<div class="pf-img-cell pf-cmd-img-cell sp-pk-chat" data-url="${escapeHtml(x.url)}" data-b="${escapeHtml(x.bucket || 'other')}" data-who="${escapeHtml((x.who || []).join('|'))}" title="${escapeHtml(x.prov || x.from || '')}"><img src="${escapeHtml(x.url)}" loading="lazy"></div>`).join('')}</div>`
                     : '<div class="pf-cmd-empty">这个聊天里还没有画出来的图</div>'}
                 <div class="pf-cmd-section-label">相册：挑一个人，挑一种照片和张数，发出去的时候现拍</div>
                 ${people.length ? `
@@ -3482,6 +3940,7 @@ function openImagePicker({ max = 8, initial = [], title = '选图', onDone }) {
         </div>`;
     getModalContainer().appendChild(modal);
     bindPanelZoom(modal, '.sp-pk-chat', viewerOpts());      // 小方块角上"放大看"：在大图里翻这个面板里的图
+    bindPickerSourceBar(modal);                              // 按来源、按人筛（v27-G）
     const close = () => modal.remove();
     modal.querySelectorAll('.sp-pk-chat').forEach(cell => cell.addEventListener('click', () => {
         const url = cell.dataset.url;
@@ -3624,6 +4083,114 @@ function paintPostActions(screen) {
     });
 }
 
+// ── v27-F 网友常客、主页、关注（写法在 lib/regulars.js、lib/apps/profile.js，这里只接状态和跳转）──
+/** 常客模块取"这个聊天"的东西用（Regulars.bind）。 */
+function regularsCtx() {
+    const chatId = getContext().chatId || 'default';
+    return { cs: State.getChatState(chatId), userName: getContext().name1 || '他', friends: netFriendsOf(chatId) };
+}
+/** 点评论区、帖子上的网名：打开这个人的主页。 */
+function openNetProfile(nick, platform = '') {
+    const host = phoneRoot?.querySelector('.smart-phone-frame');
+    if (!nick || !host) return;
+    const chatId = getContext().chatId || 'default';
+    Profile.openProfile(host, nick, {
+        platform,
+        load: (n) => {
+            const d = Regulars.profileOf(State.getChatState(chatId), n, { contacts: netFriendsOf(chatId) });
+            // 朋友圈里回话的是通讯录里的人：主页上直接是"私信"
+            if (!d.friend && platform === 'moments') { const c = findContactByName(n); if (c) d.friend = c; }
+            return d;
+        },
+        onFollow: (n, on) => {
+            Regulars.follow(State.getChatState(chatId), n, on, { platform });
+            State.save();
+            toastr.info(on ? `关注了「${n}」，有新帖会在通知里告诉你` : `不再关注「${n}」`, '', { timeOut: 3000 });
+        },
+        onFriend: (n, pf) => addNetFriendByNick(n, pf),
+        onDm: (name) => {
+            if (!name) return;
+            State.activateChatThread(chatId, name);
+            currentApp = 'messages'; currentThread = name; currentMessagesSubTab = 'chats';
+            rerender();
+        },
+        onOpenPost: (pf, id) => openForwardedPost(pf, id),
+    });
+}
+/** 加了好友的常客：他在网上回帖的口气并进档案（私聊里还是那个人）。 */
+function stampRegular(chatId, c, nick, platform) {
+    const reg = Regulars.find(State.getChatState(chatId), nick);
+    if (!c?.netData || !reg || c.netData.regular) return;
+    // 暗格上加的网友不知道他的真名，只写网名（代号 X）
+    const note = Regulars.friendNote(reg, platform, AnonName.isAnonPlatform(platform) ? AnonName.shownName(darkNick(chatId)) : (getContext().name1 || '他'));
+    const old = String(c.netData.stance || '');
+    c.netData.stance = `${old}${old ? ' ' : ''}${note}`;
+    c.netData.regular = reg.nick;
+    if (c.rawContent) c.rawContent = old && c.rawContent.includes(old) ? c.rawContent.replace(old, c.netData.stance) : `${c.rawContent}\n${note}`;
+    State.save();
+}
+/**
+ * 主页上的"加好友"。他发过帖的（贴吧、小红书、暗格楼主）走帖子下面那条现成的路（handleDmPoster）；
+ * 只回过帖的，照他留过的言写档案（makeNetContact）。返回联系人名字，没加上返回 ''。
+ * ask：网友自己来加他好友的（lib/aftermath.js 的"来讨照片"）{ gender, line 申请里那句话, her 照片里是谁, title 他看的那一帖 }。
+ */
+async function addNetFriendByNick(nick, platform = '', ask = null) {
+    const ctx = getContext();
+    const chatId = ctx.chatId || 'default';
+    const userName = ctx?.name1 || '他';
+    const cs = State.getChatState(chatId);
+    const pr = Regulars.profileOf(cs, nick, { contacts: netFriendsOf(chatId) });
+    if (pr.friend) return pr.friend.name;
+    const own = pr.posts.find(p => !p.self && (p.platform === 'forum' || p.platform === 'xhs' || (p.platform === 'dark' && p.kind === 'npc')));
+    if (own) {
+        await handleDmPoster(own.platform, own.id, null);
+        const c = netFriendsOf(chatId).find(x => x.netData?.nick === nick && !x.netStranger);
+        if (c) stampRegular(chatId, c, nick, own.platform);
+        return c?.name || '';
+    }
+    const reg = Regulars.find(cs, nick);
+    const pf = platform === 'dark' || reg?.board === 'dark' ? 'dark' : (platform === 'xhs' ? 'xhs' : 'forum');
+    const key = friendKey(chatId, pf, nick);
+    if (pendingFriends.has(key)) return await pendingFriends.get(key);
+    const gender = ask?.gender || pr.gender || reg?.gender || '';
+    const ta = gender === '女' ? '她' : '他';
+    const said = pr.comments.slice(0, 6).map(c => `在《${c.postTitle}》下面：${c.content}`).join('\n');
+    const how = ask?.line
+        ? `${ta}看了《${ask.title || '一帖'}》${ask.her ? `（照片里是${ask.her}）` : ''}，自己来加 ${userName} 好友讨照片，申请里写的是"${ask.line}"。`
+        : `${userName} 点进${ta}的主页加的好友。`;
+    const post = {
+        title: '',
+        content: `（${ta}没发过帖，是常在帖子下面回帖的人。${how}${said ? `下面是${ta}留过的言` : ''}）${said ? `\n${said}` : ''}${reg ? `\n${Regulars.friendNote(reg, pf, userName)}` : ''}`,
+        gender,
+        woman: ask?.her || '',      // 族裔跟着他看的那一帖里的女人（lib/net-race.js 的 womenAround）
+    };
+    const job = (async () => {
+        try {
+            const nf = await makeNetContact({ chatId, platform: pf, postId: '', post, nick, userName });
+            if (!nf) return '';
+            const c = State.findContact(nf.name);
+            // 暗格上回帖的人不是楼主：不记成 dark，免得被当成暗格楼主（lib/dark-facts.js 的 isDarkOp 认 netFrom.platform）
+            if (c) { c.netFrom = { ...(c.netFrom || {}), platform: pf === 'dark' ? 'darkreply' : pf, via: 'profile' }; stampRegular(chatId, c, nick, pf); }
+            State.activateChatThread(chatId, nf.name);
+            // 他自己来加好友的（ask）：lib/aftermath.js 的 act 自己记一条，这里不重复记
+            if (!ask?.line) Journal.log(chatId, {
+                kind: 'friend', who: [nf.name], venue: `sms:${nf.name}`,
+                text: `${userName} 在${PLATFORM_NAME[pf] || '网上'}常看到「${nick}」回帖，点进主页加了好友；${nf.gender === '男' ? '他' : '她'}叫 ${nf.name}`,
+            });
+            return nf.name;
+        } catch (e) {
+            console.error('[smart-phone] 主页加好友', e);
+            return '';
+        }
+    })();
+    pendingFriends.set(key, job);
+    toastr.success(ask?.line ? `通过了「${nick}」的好友申请` : `「${nick}」通过了你的好友申请`, '', { timeOut: 3000 });
+    const name = await job;
+    pendingFriends.delete(key);
+    if (!name) toastr.warning(`「${nick}」没加上（看看手机 API 设置，或者再点一次"加好友"）`, '', { timeOut: 6000 });
+    return name;
+}
+
 // ── 私信发帖的人：认识一个网友 ──
 // 正在后台写档案的好友：键是"聊天|平台|网名"，值是写档案的那个 promise（写好返回联系人的名字，没写成返回 ''）
 const pendingFriends = new Map();
@@ -3645,23 +4212,40 @@ async function makeNetContact({ chatId, platform, postId, post, nick, userName }
             if (entries.length) world = await WB.fetchWorldContextText(entries, { maxCharsPerEntry: 800 });
         } catch { /* 没有世界书 */ }
     }
+    // 暗格上加的网友不知道他的真名（代号 X，lib/anon-name.js）：给模型的话里只写他在暗格上的网名，写回来的档案里冒出真名换成网名
+    const realName = userName;
+    const anonNick = AnonName.isAnonPlatform(platform) ? darkNick(chatId) : '';
+    if (AnonName.isAnonPlatform(platform)) {
+        userName = AnonName.shownName(anonNick);
+        world = `${AnonName.worldNote({ nick: anonNick })}\n\n${world}`;
+        post = { ...post, content: AnonName.scrubName(String(post.content || post.body || ''), realName, userName) };
+    }
     const taken = (State.load().contacts || []).map(c => c.name);
     // 卡里对新出场的女人有规定的（NPC生成 条目）：网友的岁数、身高、身材照它来
     const npcRule = await WB.getNpcBodyRule(userName);
     // 女网友像卡里 NPC生成 条目写的那样对他一见钟情：把条目里"她怎么对他"的那几句取出来
-    const attitude = await WB.getNpcAttitudeRule(userName);
+    let attitude = await WB.getNpcAttitudeRule(userName);
+    // 暗格上的女网友：一见钟情照旧，规定里"认得他、知道他身份"的几句不用（代号 X）
+    if (AnonName.isAnonPlatform(platform)) attitude = AnonName.attitudeFor(attitude);
+    // v27-R 族裔：跟着他发的帖、他回过的帖里的女人那一边，没有可跟的按卡里人物的分布抽，按网名定死（lib/net-race.js）
+    const { race } = await NetRace.netRaceFor({ cs: State.getChatState(chatId), nick, post, gender: post.gender || '', npcRule }).catch(() => ({ race: '' }));
     const nf = await Social.generateNetFriend({
         post: { title: post.title || '', content: post.content || post.body || '', author: nick, gender: post.gender || '' },
-        platform, userName, world, taken, npcRule, attitude,
+        platform, userName, world, taken, npcRule, attitude, race, anon: AnonName.isAnonPlatform(platform),
     });
     if (!nf) return null;
     if (taken.includes(nf.name)) nf.name = `${nf.name}${nf.gender === '男' ? '哥' : '儿'}`;
     nf.friendAt = Date.now();      // 加上好友的时间
+    let rawContent = Social.netFriendText(nf, { userName, platform, postTitle: post.title || '', postContent: post.content || post.body || '', attitude });
+    if (AnonName.isAnonPlatform(platform)) {
+        AnonName.scrubName(nf, realName, userName, AnonName.PROFILE_KEYS);
+        rawContent = AnonName.fixProfileText(rawContent, { nick: anonNick, gender: nf.gender, realName });
+    }
     State.upsertContact({
         name: nf.name, note: nf.job, title: '', net: true, netChat: chatId, hasDraw: true,
         netFrom: { platform, postId, title: post.title || '', nick },
         netData: nf,
-        rawContent: Social.netFriendText(nf, { userName, platform, postTitle: post.title || '', postContent: post.content || post.body || '', attitude }),
+        rawContent,
         anchor: { prompt: nf.look }, sourceBook: [],
     });
     window.smartImageGen?.refreshNetAnchors?.();
@@ -3770,10 +4354,50 @@ async function darkOpAddFriend({ chatId, postId, post, nick, userName }) {
 function darkOpBeforeSend(chatId, thread, text) {
     const c = State.findContact(thread);
     if (!DarkOp.isDarkOp(c)) return null;
-    const turn = DarkOp.prepareTurn(State.getChatState(chatId), c, text);
+    // 0.26 这一句是叫他发帖（代理 A）：不算要照片；顺带看他知不知道对方是她男人
+    const offer = DarkOffer.beforeSend(chatId, { thread, text });
+    const turn = DarkOp.prepareTurn(State.getChatState(chatId), c, offer ? '' : text);
     State.save();
     return turn;
 }
+// 0.26 暗格楼主发帖（代理 A）用到的 index.js 里的东西
+DarkOffer.setup({
+    chatId: () => getContext().chatId || 'default',
+    userName: () => getContext().name1 || '他',
+    darkName: () => getDarkMeta().name || '暗格',
+    groupsHere: (chatId) => visibleGroups().map(g => ({ id: g.id, name: g.name, members: groupMembersHere(g, chatId).map(m => ({ name: m.nameSnapshot, contact: m.contact })) })),
+    darkForumEntry: () => darkForumEntry(),
+    darkWomanInfo: (chatId, name) => darkWomanInfo(chatId, name),
+    darkNick: (chatId) => darkNick(chatId),
+    familyOf: (name) => State.findContact(name)?.family || '',
+    profileText: (name) => { const c = State.findContact(name); return c && !c.net ? contactText(c) : ''; },   // 截图盖黑条读"称呼"栏（代号 Z）
+    modalHost: () => getModalContainer(),
+    rerender: () => rerender(),
+    toast: (kind, msg) => toastr[kind]?.(msg, '', { timeOut: 5000 }),
+});
+// v27-R 网友、暗格楼主的族裔（lib/net-race.js）：卡里人物的族裔从画图插件读（它读画图条目），画图插件没装就自己读"画图·"条目
+NetRace.setup({
+    chatState: () => State.getChatState(getContext().chatId || 'default'),
+    // 网友按 netChat 分聊天：别的聊天里同网名的楼主不算（Q1）
+    contacts: () => (State.load().contacts || []).filter(c => !c?.net || !c.netChat || c.netChat === (getContext().chatId || 'default')),
+    cardRaces: async () => {
+        if (typeof window.smartImageGen?.cardRaces === 'function') return await window.smartImageGen.cardRaces();
+        const field = (t, k) => ((String(t || '').match(new RegExp(`^\\s*${k}\\s*[:：]\\s*(.+)$`, 'm')) || [])[1] || '').trim();
+        return (await WB.getActiveWorldbookEntries({ includeDisabled: true })).filter(e => /^画图·/.test(e.comment || ''))
+            .map(e => ({ name: e.comment.replace(/^画图·/, '').trim(), alias: field(e.content, '别名').split(/[,，、]/).map(s => s.trim()).filter(Boolean), race: field(e.content, '族裔'), male: /男/.test(field(e.content, '性别')) }));
+    },
+});
+/** 老聊天里加了好友、还没有族裔的暗格楼主：按他发的头一个女人补 netData.race（换聊天时做一次）。 */
+async function backfillOpRaces() {
+    const chatId = getContext().chatId || 'default';
+    const list = await NetRace.backfillOps(State.getChatState(chatId), netFriendsOf(chatId));
+    if (!list.length) return;
+    window.__smartPhone_raceBackfill = list;
+    console.log('[smart-phone] 老楼主补族裔：', list.map(x => `${x.name}（${x.nick}，头一个女人 ${x.woman}）→ ${x.race || '没补：' + x.skip}`).join('；'));
+    State.save();
+    window.smartImageGen?.refreshNetAnchors?.();
+}
+eventSource.on(event_types.CHAT_CHANGED, () => { setTimeout(() => backfillOpRaces().catch(e => console.warn('[smart-phone] 老楼主补族裔没做成', e)), 1500); });
 /** onPromptReady：这一回合他发不发照片（不是暗格楼主返回 null）。 */
 function darkOpPhotoFlag(chatId, thread) {
     if (!thread || isGroupThread(thread)) return null;
@@ -3840,6 +4464,8 @@ function turnNotes(req, userName, chatId) {
             if (note) gp.push(note);
             const dn = DarkGroup.darkGroupNote({ userName: userName || '他', members: members.map(m => ({ name: m.nameSnapshot, contact: m.contact })), cs: State.getChatState(chatId), pic: req?.kind === 'grouppic' });
             if (dn) gp.push(dn);
+            const on = DarkOffer.groupTurnNote(chatId, gid);   // 群里叫暗格楼主发帖的那一回合（代理 A）
+            if (on) gp.push(on);
         }
         return gp.join('\n\n');
     }
@@ -3902,7 +4528,15 @@ function forwardFacts(chatId, platform, post) {
         : post.selfPosted ? 'secret'
             : mine ? 'user'
                 : (subject && subject === author) ? 'own' : 'other';
-    return { subject, posterKind, anon: platform === 'dark' };
+    // 0.26 照片的来历（lib/photo-prov.js，v27-G）：这几张是哪来的（"匿名论坛上「老陈」连载第 2 回楼主拍的，在酒店"，
+    // 或者"她昨天在私聊里发给他的自拍"——他把她发的照片挑进了自己的帖子），转给她看时她照这个认、照这个说
+    const prov = PhotoProv.provLines(State.getChatState(chatId), imgs.slice(0, 12), { userName: getContext().name1 || '他' });
+    return { subject, posterKind, anon: platform === 'dark', prov };
+}
+/** 转帖那一回合给模型的来历一句（照片里不是她、脸又挡着的不给：来历里有名字，会把人认出来）。 */
+function forwardProvNote(prov, { isSubject = false, faceHidden = true } = {}) {
+    if (!prov || (!isSubject && faceHidden)) return '';
+    return `\n这一帖里照片的来历（插件记着的，问起来照这个说，不另编）：${prov}。`;
 }
 
 // ── 把帖子转到聊天里：转给一个人（问她怎么看，或者拿给照片里的她本人看），或者转进一个群 ──
@@ -3914,7 +4548,7 @@ function openShowToHerModal(platform, postId, fixedTarget = '') {
     if (!post) return;
     const women = getActiveBookContactsForFeed().map(c => c.name);
     const friends = netFriendsOf(chatId).filter(c => c.netData?.gender !== '男').map(c => c.name);
-    const { subject, posterKind, anon } = forwardFacts(chatId, platform, post);
+    const { subject, posterKind, anon, prov } = forwardFacts(chatId, platform, post);
     const list = fixedTarget ? [fixedTarget] : [...new Set([...(subject && women.includes(subject) ? [subject] : []), ...women, ...friends])];
     // 群：照片里的人在里面的排前面
     const groups = fixedTarget ? [] : visibleGroups()
@@ -4004,7 +4638,7 @@ function openShowToHerModal(platform, postId, fixedTarget = '') {
             const netNames = members.filter(m => m.contact.net).map(m => m.nameSnapshot);
             pendingTurnNote = {
                 target: group.id,
-                text: Social.groupForwardStance({ userName, groupName: group.name, platformName: pfName, subjectName: subject, subjectInGroup, faceHidden, posterKind, netNames, anon }),
+                text: Social.groupForwardStance({ userName, groupName: group.name, platformName: pfName, subjectName: subject, subjectInGroup, faceHidden, posterKind, netNames, anon }) + forwardProvNote(prov, { faceHidden }),   // 照片来历（v27-G）
             };
             csNote.threadNotes[group.id] = {
                 left: 4,
@@ -4025,7 +4659,7 @@ function openShowToHerModal(platform, postId, fixedTarget = '') {
             text: Social.forwardStance({
                 isSubject: target === subject, faceHidden, userName, womanName: target, subjectName: subject,
                 isNetFriend: !!State.findContact(target)?.net, platformName: pfName, ownPost: !!post.selfPosted, posterKind, anon,
-            }),
+            }) + forwardProvNote(prov, { isSubject: target === subject, faceHidden }),   // 照片来历（v27-G）
         };
         // 之后接着聊的几回合：帖子里的事还作数（存在这个聊天的状态里，重开应用也在）
         csNote.threadNotes[target] = {
@@ -4118,7 +4752,7 @@ async function repostTo({ chatId, from, to, post, text, byHer, author }) {
         darkPosts(chatId).push({
             id, kind: 'user', from: 'user', author: darkNick(chatId), title: title || body.slice(0, 20), content: body,
             woman: woman || '', mode: woman ? (isNet ? 'brag' : 'cuck') : '', showFace: true, photoNote: note, pic: null,
-            images: images.length ? images : undefined, replies: [], time, date, likes: 0,
+            images: images.length ? images : undefined, replies: [], time, date, stamp: ClockHook.stampNow(chatId), likes: 0,
         });
         State.save();
         setDarkView('detail', id);
@@ -4262,6 +4896,7 @@ async function handleXhsRefresh() {
         ? await WB.fetchWorldContextText(worldCtxEntries, { maxCharsPerEntry: 800 })
         : '';
     const posts = await generateFreshFeed(chatId, ctx, worldContextText);
+    if (Regulars.notePostedAll(State.getChatState(chatId), posts, 'xhs')) State.save();   // 关注的人发了新帖（v27-F）
     if (posts.length) {
         toastr.success(`新增 ${posts.length} 条帖子`);
         rerender();
@@ -5639,6 +6274,14 @@ function bindGlobalEventDelegation() {
             rerollAsDifferentNpcHandler(npcReroll.dataset.npcName);
             return;
         }
+        // v27-F 评论区、帖子上的网名：进这个人的主页
+        const nickEl = e.target.closest && e.target.closest('.sp-nick[data-nick]');
+        if (nickEl && nickEl.dataset.nick) {
+            e.preventDefault();
+            e.stopPropagation();
+            openNetProfile(nickEl.dataset.nick, nickEl.dataset.pf || '');
+            return;
+        }
         // 聊天里转发的帖子卡片：点了跳到那一帖
         const fwdCard = e.target.closest && e.target.closest('.sp-fwd-card');
         if (fwdCard) {
@@ -5858,6 +6501,8 @@ function openForwardModal(target, initialImageUrls) {
 // ─────────────────────────────────────────────────────────────────────────
 function openCommandPostModal(targetName, preselected = []) {
     if (document.getElementById('phone-cmdpost-modal')) return;
+    // 0.26 暗格楼主的私聊页：这个按钮是"让他发帖"（代理 A）；别的男网友照旧不能发帖
+    if (!isGroupThread(targetName) && DarkOp.isDarkOp(State.findContact(targetName))) { DarkOffer.openOfferModal({ thread: targetName }); return; }
     // 12-19 从群里点开：先挑群里的谁发；男网友不发帖（他是来捧他、求照片的）
     const fromGroup = isGroupThread(targetName) ? State.findGroup(targetName) : null;
     const chatIdHere = getContext().chatId || 'default';
@@ -6047,7 +6692,7 @@ async function submitDarkCommandPost({ chatId, targetName, instruction, imageUrl
         id, kind: 'her', from: 'her', author: j.nick, title: j.title, content: j.content,
         woman: targetName, mode: '', showFace: false, commandedByUser: true, commandInstruction: cut(instruction, 300),
         photoNote, pic: null, images: imageUrls.length ? [...imageUrls] : undefined, heat,
-        replies: j.replies, time: Protocol.nowHHMM(), date: `${now.getMonth() + 1}-${now.getDate()}`,
+        replies: j.replies, time: Protocol.nowHHMM(), date: `${now.getMonth() + 1}-${now.getDate()}`, stamp: ClockHook.stampNow(chatId),
         likes: Math.floor(Math.random() * 900) + 80,
     };
     posts.push(post);
@@ -6143,6 +6788,7 @@ async function submitCommandPost({ targetName, platform, instruction, imageUrls,
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
     journalSent(chatId, { kind: 'post', target: targetName, platform, text: instruction });
+    noteSentThread(chatId, currentThread);   // 回话回来时认这个对话（代号 Z）
     ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'post', target: targetName, platform, text: instruction })} <Request: ${safeOoc}>`);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#send_but')?.click();
@@ -6231,6 +6877,9 @@ function triggerPicSlots(screen) {
             applySelectionToResolvedCell(slot.closest('.phone-img-cell'), cached);
             return;
         }
+
+        // 暗格帖子的 12 张归 lib/dark-draw.js 排队画（帖子写好就画、点开的插队、停了点一下接着画这一帖）；点了重画的照旧直接画（v27-B）
+        if (!isReroll && slot.dataset.feedPlatform === 'dark' && slot.dataset.feedPostId && darkSlot(slot, picTag, screen)) return;
 
         // 点过"停止所有画图"的这张：重画界面时不自己画起来，等点一下（lib/stop-draw.js）
         const stoppedHere = () => { picStartedAt.delete(picTag); showPicStopped(slot, () => triggerPicSlots(slot.closest('#smart-phone-screen') || screen)); };
@@ -6721,6 +7370,7 @@ async function submitGroupPhotoCommand({ groupId, mode, targetMembers, scene }) 
         shots: shots.map(sh => sh.zh),
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
+    noteSentThread(chatId, groupId);   // 回话回来时认这个群（代号 Z）
     ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'grouppic', group: group.name, text: scene })} <Request: ${safeOoc}>`);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#send_but')?.click();
