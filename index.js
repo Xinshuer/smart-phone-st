@@ -34,7 +34,13 @@ import { renderDarkForum, bindDarkForumHandlers, setDarkView, getDarkDetailId, s
 import { findForumEntry, generateDarkPost, generateDarkUserReplies, generateDarkCommentReplies, generateDarkFollowup, buildDarkPicTag, pickShotSet, DARK_SET_SIZE } from './lib/darkforum-api.js';
 import * as Social from './lib/social.js';
 import * as Journal from './lib/journal.js';
+import * as JournalWho from './lib/journal-who.js';   // 取事时"说话的人"带上她当楼主的那几帖（代理 A）
+import { IMAGE_REQUEST_RE as SHARED_IMAGE_REQUEST_RE } from './lib/image-request.js';
+import * as CommentPhoto from './lib/comment-photo.js';
 import * as DarkSeries from './lib/dark-series.js';
+import { herAccountRule } from './lib/dark-account.js';   // 暗格帖中的女人讲经过（代理 F）
+import * as DarkGroup from './lib/dark-group.js';   // 暗格楼主和他帖里的女人进群（代理 E）
+import * as DarkOp from './lib/dark-op.js';   // 加暗格楼主做好友、在私聊里跟他要照片（代理 D）
 import * as Unmask from './lib/dark-unmask.js';
 import { renderXHS, bindXHSHandlers, getActiveView as xhsView, getActiveDetailId as xhsDetailId, setView as xhsSetView, TAGS as XHS_TAGS } from './lib/apps/xhs.js';
 import { renderSettings, bindSettingsHandlers, entryToContact, partitionContacts, setShowAllContactsFlag } from './lib/apps/settings.js';
@@ -750,6 +756,8 @@ async function rerender() {
                 const gid = e.currentTarget.dataset.groupId;
                 if (gid) openGroupPhotoModeModal(gid);
             });
+            // 暗格楼主的私聊页：拉他和他帖子里的女人进群（E）
+            screen.querySelector('#phone-darkgroup-btn')?.addEventListener('click', () => { if (currentThread) openDarkGroup(currentThread); });
             // v0.14.0 ⚙ 群设置按钮
             screen.querySelector('#phone-group-settings-btn')?.addEventListener('click', (e) => {
                 const gid = e.currentTarget.dataset.groupId;
@@ -984,7 +992,7 @@ async function onPromptReady(eventData) {
         const st = Story.rewritePhoneHistory(eventData.chat, ctx0.chat || [], { mode: 'story', userName });
         if (!quietByOthers && (listed.length || st.records)) {
             // 不在楼层里的手机上的事（他发的帖、评论、转发、加好友、匿名论坛）：正文回合原来完全看不到
-            const happened = Journal.recall(chatId0, { mode: 'story', skipFloor: true, budget: 1000 });
+            const happened = Journal.recall(chatId0, { mode: 'story', skipFloor: true, budget: 1600 });
             const note = Story.buildStoryNote({ userName, contactNames: forList.map(c => c.name), digest, hasRecords: st.records > 0, happened });
             const at = Story.findUserTurnIdx(eventData.chat, lastUserFloor().mes);
             eventData.chat.splice(at >= 0 ? at : eventData.chat.length, 0, { role: 'system', content: note });
@@ -1038,7 +1046,7 @@ async function onPromptReady(eventData) {
             const members = groupMembersHere(group, chatId0)
                 .map(m => ({
                     name: m.nameSnapshot,
-                    profile: (m.contact.net ? Social.netFriendGroupProfile(m.contact, userName || '他') : (contactText(m.contact) || m.contact.note || '')).slice(0, 600),
+                    profile: (m.contact.net ? Social.netFriendGroupProfile(m.contact, userName || '他', State.getChatState(chatId0)) : (contactText(m.contact) || m.contact.note || '')).slice(0, 600),
                 }));
             activeGroup = { name: group.name, members };
         }
@@ -1064,29 +1072,8 @@ async function onPromptReady(eventData) {
     // v0.14.64 补 "看 + 身体部位" 类（"看看小穴"/"看下奶"/"瞧瞧屁股" 等 user 直接索取身体部位的句式）
     // 之前只覆盖了"看看你/她/妈/姐"代词形式，没覆盖具体部位 → 用户说"看看小穴"被判 isImageRequest=false
     // → noPicMetaRule 注入"严禁嵌 pic" → AI 只发文字不发图。补全后命中这类索取
-    const BODY_PART = '(?:小穴|阴蒂|阴唇|阴道|阴部|蜜穴|逼|阴|穴|奶子|奶头|乳头|乳房|乳|胸|屁股|后庭|肛门|菊花|腿|大腿|脚|脸|脖|肩|腰|背|腰窝|身体|身材|大腿根|腹|肚脐|私处|下面|那里|宝贝|内裤|底裤|内衣|胸罩|罩杯|腋下|锁骨|脖颈|乳沟|腰肢|尾骨|臀沟|臀缝)';
-    const IMAGE_REQUEST_RE = new RegExp(
-        '(?:'
-        + '照片|相片|图片|图像|拍照|拍张|拍个|拍组|拍.{0,5}张|拍.{0,5}相'
-        // 12-19 "拍你挨操的样子发我""拍你含着鸡巴的样子"原来不算要图：这一回合按"默认不出图"组的提示词，她还是发了图，配的字照平常聊天写
-        + '|拍下来|拍给我|拍了发|拍(?:你|她|自己).{0,12}(?:样子|发我|给我)|录(?:一段|个|下来)'
-        + '|拍腿|拍奶|拍胸|拍屁股|拍小穴|拍逼|拍阴|拍脚|拍脸|拍全身|拍背|拍脖|拍肩|拍腰|拍上半身|拍下半身'
-        + '|发图|发照|发张|发一张|发几张|发个图|发一组|发自拍|发个|发组'
-        + '|看看你|看看她|看看妈|看看姐|看看你的|看看她的|看看妈的|看看姐的'
-        + '|看(?:看|下|到|一下|一眼|两眼|两下)?' + BODY_PART       // "看小穴"/"看看小穴"/"看下奶"/"看一眼屁股"
-        + '|想看' + BODY_PART + '|让我看|让.{1,3}看|让大家看|让他们看|让他看|让她看|给我看|给老子看'
-        + '|瞧(?:瞧|一瞧|一下)?' + BODY_PART
-        + '|秀(?:一下|一秀|秀)?' + BODY_PART
-        + '|露(?:一下|出|一露)?' + BODY_PART
-        + '|展示' + BODY_PART
-        + '|自拍|穿搭|镜子前|视频|录像|直播|走光'
-        + '|露(?:点|奶|逼|穴|胸|屁股)'
-        + '|脱.{0,3}拍|脱了发'
-        + '|show me|selfie'
-        + '|再来.{0,2}张|再发.{0,2}张|再拍|换.{0,3}姿势|换一张|下一张|继续拍|接着拍'
-        + ')',
-        'i',
-    );
+    // 0.25：这张表原样搬到 lib/image-request.js（帖子下面叫楼主发照片也用它）
+    const IMAGE_REQUEST_RE = SHARED_IMAGE_REQUEST_RE;
     const isStrictTurn = true; // 永远 STRICT — buildProtocolPrompt 兼容性保留
     let isImageRequest = false;
     let isForwardTurn = false;      // 这一回合是把帖子转给她看
@@ -1114,11 +1101,14 @@ async function onPromptReady(eventData) {
             recentTxt = recentPhoneTalk();
         }
     }
+    // 0.25 跟暗格楼主私聊：这一回合发不发照片由 lib/dark-op.js 定（发的话 12 张的画面插件定好了，模型只配话、pic 写占位）
+    const darkPhoto = darkOpPhotoFlag(chatId0, currentThread);
+    if (darkPhoto !== null) isImageRequest = darkPhoto;
     // 0.15.0: 写图片 tag 用的几张大表（体位、服装、镜头、场景、多图叙事）不再放在提示词里，
     // 要图的回合向电脑上的 draw-poses 服务取相关的几份；不要图的回合不放。取不到时协议里用简表。
     let picGuide = '';
     // dryRun 是酒馆在算字数、预览提示词，不是真的要发，不去取
-    if (isImageRequest && !eventData.dryRun) {
+    if (isImageRequest && !eventData.dryRun && !darkPhoto) {
         const isGroupTurn = /手机群聊|群聊生图指令/.test(lastUserTxt);
         try {
             const g = await window.smartImageGen?.picGuide?.({
@@ -1132,7 +1122,7 @@ async function onPromptReady(eventData) {
             console.warn('[smart-phone] 写图片 tag 的表没取到，用简表', e);
         }
     }
-    const includeAVSections = isImageRequest;
+    const includeAVSections = isImageRequest && !darkPhoto;
     // v0.14.43 NPC 排除名单（user 点 🎲 换 NPC 后注入）
     const rerollExclude = (window.__smartPhone_rerollExcludeNpcs && window.__smartPhone_rerollExcludeNpcs.size > 0)
         ? Array.from(window.__smartPhone_rerollExcludeNpcs)
@@ -1146,6 +1136,7 @@ async function onPromptReady(eventData) {
         rerollExcludeNpcs: rerollExclude,
         splitPicGen,
         picGuide,
+        fixedPics: darkPhoto ? DARK_SET_SIZE : 0,   // 暗格楼主发照片：画面插件定好了（D）
         storyLink: { userName, digest },
     });
 
@@ -1161,7 +1152,7 @@ async function onPromptReady(eventData) {
                 floors: ctx0.chat || [], currentIdx: u.idx, request: u.mes,
                 head: LiveStyle.phoneHead({ userName: userName || '他' }),
                 cast, protocol: styleRule,
-                style: LiveStyle.styleForTurn(req.kind, req.platform || '', { userName: userName || '他', count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '', picTurn: isImageRequest && !isForwardTurn, said: lastUserSaid || req.text || '' }),
+                style: darkOpStyle(req, userName, lastUserSaid) || LiveStyle.styleForTurn(req.kind, req.platform || '', { userName: userName || '他', count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '', picTurn: isImageRequest && !isForwardTurn, said: lastUserSaid || req.text || '' }),
                 currentTid: currentThread || '__global__', currentGroupName: curGroup?.name || '', userName,
                 // 让网友发帖的那一回合也一样：正文、别的对话不给她看（原来只管私聊）
                 outsider: (req.kind === 'sms' || req.kind === 'post') && !!State.findContact(req.target || currentThread || '')?.net,
@@ -1207,14 +1198,14 @@ function journalForTurn(req, chatId, curGroup, userIdx = -1) {
         if (req?.kind === 'group' || req?.kind === 'grouppic') {
             const g = curGroup || (State.load().groups || []).find(x => x.name === req.group && !x.deletedAt);
             if (!g) return '';
-            const speakers = State.resolveGroupMembers(g).filter(m => !m.isDeleted).map(m => ({ name: m.nameSnapshot, net: !!m.contact?.net }));
-            return Journal.recall(chatId, { mode: 'group', speakers, excludeVenues: [`group:${g.id}`], excludeRefs, budget: 1400 });
+            const speakers = State.resolveGroupMembers(g).filter(m => !m.isDeleted).map(m => JournalWho.speaker(chatId, m.nameSnapshot, m.contact || null));
+            return Journal.recall(chatId, { mode: 'group', speakers, excludeVenues: [`group:${g.id}`], excludeRefs, budget: 2200 });
         }
         const who = req?.target || (currentThread && !isGroupThread(currentThread) ? currentThread : '');
         if (!who) return '';
         // 发帖那一回合：开着的是她的私聊时，私聊记录已经在提示词里
         const ex = currentThread === who ? [`sms:${who}`] : [];
-        return Journal.recall(chatId, { mode: 'one', speakers: [{ name: who, net: !!State.findContact(who)?.net }], excludeVenues: ex, excludeRefs, budget: req?.kind === 'post' ? 900 : 1100 });
+        return Journal.recall(chatId, { mode: 'one', speakers: [JournalWho.speaker(chatId, who)], excludeVenues: ex, excludeRefs, budget: req?.kind === 'post' ? 1200 : 2200 });
     } catch (e) {
         console.warn('[smart-phone] 索引没取出来', e);
         return '';
@@ -1926,6 +1917,8 @@ async function onMessageReceived() {
             parsed.group = parsed.group.filter(g => String(g.content || '').trim() || g.pic);
         }
     }
+    // 0.25 暗格楼主私聊：要照片的回合换成插件定好的 12 张、一段话对一张；不要照片的拿掉图（lib/dark-op.js，代理 D）
+    if (parsed.sms?.length && Story.parsePhoneRequest(_userText)?.kind === 'sms') darkOpAfterReply(parsed, chatId, currentThread, idx);
 
     // Phase D — pending command-character post: splice user images into matching post & flag for auto-reply
     // v0.14.29: 同回合附带 AI 输出的 inline COMMENT 标签作为 NPC 评论挂到主帖（消除以前
@@ -2468,6 +2461,7 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
         if (tn && !keepNote) { tn.left = (tn.left || 0) - 1; if (tn.left < 0) delete State.getChatState(chatId).threadNotes[currentThread]; }
     }
     // 单聊原逻辑
+    const _darkTurn = darkOpBeforeSend(chatId, currentThread, (forward || relay) ? '' : text);   // 暗格楼主：这句要不要照片（D）
     // v0.14.2 兜底：发消息时自动激活该 thread（保险，避免某些路径漏激活）
     State.activateChatThread(chatId, currentThread);
     State.appendMessages(chatId, [{
@@ -2497,6 +2491,7 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
         targetName: currentThread, time, userText: text, isGroup: false,
         targetAnchor: _targetAnchor,
         crossThreadMentions: _crossThreadMentions,
+        fixedPics: _darkTurn ? _darkTurn.tags.length : 0,
     });
     const safeOoc = Protocol.makeRequestSafe(ooc);
     const labelText = forward ? `${shown || ''}〔转发了${forward.pfName || ''}的一帖〕`
@@ -2813,6 +2808,8 @@ function autoLinkAndRefresh() {
 /** 联系人的档案正文：老的手动导入的存在联系人里，自动认出来的从内存取。 */
 function contactText(c) {
     if (!c) return '';
+    // 暗格楼主：他的档案照他发过的帖写（lib/dark-op.js，代理 D），不是油腻网友那一份
+    if (DarkOp.isDarkOp(c)) return DarkOp.opProfileText(c, { userName: getContext().name1 || '他', cs: State.getChatState(c.netChat || getContext().chatId || 'default') });
     if (c.net && c.netData?.gender === '男') {
         return Social.netFriendText(c.netData, { userName: getContext().name1 || '他', platform: c.netFrom?.platform || 'forum', postTitle: c.netFrom?.title || '' });
     }
@@ -2983,13 +2980,17 @@ function feedProfile(contact, cap = 520) {
  * @param {string} contactName 她在通讯录里的名字（小号发的帖传本人的名字）
  */
 function feedAuthorFor(chatId, platform, post, authorName, contactName = authorName) {
-    const c = findContactByName(contactName);
-    if (!c) return { author: { name: authorName, isUser: false, profile: '' }, commanded: '', memory: '' };
+    // 加了好友的网友，原来那一帖还挂着网名：按网名也找一遍（12-20 代理 B：原来找不到，加了好友在她帖子下面还当他是陌生人）
+    const c = findContactByName(contactName) || netFriendsOf(chatId).find(x => x.netData?.nick && x.netData.nick === authorName) || null;
+    if (c && c.name !== contactName) contactName = c.name;
+    // 没加好友的网友（贴吧、小红书上刷到的陌生人）：照帖子上的性别，怎么对他由 feed-reply.js 照 net-stance.js 交代
+    if (!c) return { author: { name: authorName, isUser: false, profile: '', net: platform !== 'moments' && !post.selfPosted, gender: post.gender || '' }, commanded: '', memory: '' };
     const profile = c.net ? String(c.rawContent || '').replace(/\s+/g, ' ').trim() : feedProfile(c, 1100);
     return {
-        author: { name: authorName, isUser: false, profile, known: true, net: !!c.net },
+        author: { name: authorName, isUser: false, profile, known: true, net: !!c.net, gender: c.net ? (c.netData?.gender || post.gender || '') : '', stranger: !!c.netStranger },   // stranger（代理 C）：在评论区发过照片、还没加好友
         commanded: post.commandedByUser ? (post.commandInstruction || '（他叫她发的）') : '',
-        memory: Journal.recall(chatId, { mode: 'one', speakers: [{ name: contactName, net: !!c.net }], excludeVenues: [`post:${platform}:${post.id}`], budget: 900 }),
+        // 12-20 这一帖自己的记录不放（评论区的话在 thread 里）；她当楼主的别的帖、加好友以前他在她帖下说的话都算她知道
+        memory: Journal.recall(chatId, { mode: 'one', speakers: [JournalWho.speaker(chatId, contactName, c)], excludeVenues: [`post:${platform}:${post.id}`], budget: 1600 }),
     };
 }
 
@@ -3000,7 +3001,9 @@ function journalComment(chatId, platform, post, { authorName = '', contactName =
         const pf = { moments: '朋友圈', forum: '贴吧', xhs: '小红书' }[platform] || platform;
         const where = isUser ? `自己的${pf}` : `${authorName} 的${pf}${post.title ? `《${Journal.clip(post.title, 24)}》` : ''}`;
         const back = (replies || []).slice(0, 3).map(r => `${r.author}：${Journal.clip(r.content, 50)}`).join('；');
-        const who = platform === 'moments' || isUser ? ['*'] : (findContactByName(contactName || authorName) ? [contactName || authorName] : []);
+        // 楼主是加了好友的网友时，帖子上挂的是网名：按网名找到她的名字（12-20）
+        const opName = findContactByName(contactName || authorName) ? (contactName || authorName) : JournalWho.posterContactName(chatId, platform, post);
+        const who = platform === 'moments' || isUser ? ['*'] : (opName ? [opName] : []);
         Journal.log(chatId, {
             kind: isUser ? 'reply' : 'comment', who, venue: `post:${platform}:${post.id}`,
             text: `${u} 在${where}下面${isUser ? '回了一句' : '评论'}：${Journal.clip(text, 80) || '〔贴了图〕'}${back ? `｜${back}` : ''}`,
@@ -3109,6 +3112,8 @@ async function handleForumReply(postId, text) {
     const isUser = post0.from === 'user';
     const authorName = isUser ? userName : (post0.author || post0.from || '楼主');
     try {
+        // 0.25 他叫楼主（随机网友）发照片：先有这个人、有形象，照片备好（lib/comment-photo.js；不是的返回 null）
+        const op = isUser ? null : await CommentPhoto.prepare({ platform: 'forum', post: post0, text, chatId, userName, deps: commentPhotoDeps() });
         // 楼主认识他的（通讯录里的人、他加的网友、卡里的人用小号发的帖）：带上她知道的事、这一帖是不是他叫她发的
         const fa = isUser ? { author: { name: authorName, isUser, profile: '' } }
             : feedAuthorFor(chatId, 'forum', post0, authorName, post0.selfPosted && post0.woman ? post0.woman : authorName);
@@ -3120,7 +3125,7 @@ async function handleForumReply(postId, text) {
         const replies = await generateFeedReplies({
             platform: 'forum', userName, userComment: text, thread, imageNote: imageNote(chatId, cmtImages),
             post: { title: post0.title || '', content: post0.content || '', photoNote: post0.photoNote || '' },
-            ...fa,
+            ...fa, opPhoto: op?.note || '',
         });
         journalComment(chatId, 'forum', post0, { authorName, contactName: post0.selfPosted && post0.woman ? post0.woman : authorName, isUser, text, replies });
         if (replies.length) {
@@ -3130,6 +3135,7 @@ async function handleForumReply(postId, text) {
         } else {
             toastr.warning('这回没等到回复（看看手机 API 设置）');
         }
+        if (op) CommentPhoto.finish({ op, chatId, post: State.findForumPost(chatId, postId), userName, text });
     } finally {
         setFeedWaiting('forum', postId, false);
         rerender();
@@ -3319,13 +3325,19 @@ async function handleDarkReply(postId, text) {
     try {
         const forum = await darkForumEntry();
         const before = { ...post, replies: post.replies.slice(0, -1) };
-        const replies = await generateDarkCommentReplies({ post: before, userComment: text, nick, userName: ctx?.name1 || '他', forum, imageNote: imageNote(chatId, images) });
+        // 0.25 他叫楼主再发照片：楼主在评论区发帖里那个女人的（lib/comment-photo.js；不是的返回 null）
+        const op = await CommentPhoto.prepare({ platform: 'dark', post, text, chatId, userName: ctx?.name1 || '他', deps: commentPhotoDeps() });
+        // 12-20 楼主是他加了好友的暗格楼主（或者他叫她用小号发帖的她）：楼主知道这件事，也记得跟他私聊过的（代理 A）
+        const darkOpName = JournalWho.posterContactName(chatId, 'dark', post);
+        const darkMemory = darkOpName ? Journal.recall(chatId, { mode: 'one', speakers: [JournalWho.speaker(chatId, darkOpName)], excludeVenues: [`post:dark:${postId}`], budget: 1600 }) : '';
+        const replies = await generateDarkCommentReplies({ post: before, userComment: text, nick, userName: ctx?.name1 || '他', forum, imageNote: imageNote(chatId, images), opNote: op?.darkNote || '', memory: darkMemory, opName: darkOpName });
         Journal.log(chatId, {
-            kind: 'dark', who: [], venue: `post:dark:${postId}`,
+            kind: 'dark', who: darkOpName ? [darkOpName] : [], venue: `post:dark:${postId}`,
             text: `${ctx?.name1 || '他'} 在匿名论坛${post.from === 'user' ? '自己的帖' : `「${Journal.clip(post.author, 16)}」的帖`}《${Journal.clip(post.title, 24)}》下面回帖：${Journal.clip(text, 60) || '〔贴了图〕'}${replies.length ? `｜${replies.slice(0, 2).map(r => `${r.author}：${Journal.clip(r.content, 40)}`).join('；')}` : ''}`,
         });
         if (replies.length) { post.replies.push(...replies); State.save(); }
         else toastr.warning('这回没等到回复（看看手机 API 设置）');
+        if (op) CommentPhoto.finish({ op, chatId, post, userName: ctx?.name1 || '他', text, replyTo: nick });
     } catch (e) {
         console.error('[smart-phone 匿名论坛]', e);
     } finally {
@@ -3579,11 +3591,13 @@ function paintPostActions(screen) {
         const mine = post.from === 'user' || post.kind === 'user';
         const hers = !!post.commandedByUser;
         const btns = [];
-        if ((pf === 'forum' || pf === 'xhs') && !mine && !hers) {
+        // 0.25 暗格男楼主的帖也能加好友（D：lib/dark-op.js），按钮跟贴吧一样
+        if ((pf === 'forum' || pf === 'xhs' || (pf === 'dark' && post.kind === 'npc')) && !mine && !hers) {
             if (post.selfPosted && post.woman) btns.push(`<button class="phone-btn sp-act" data-act="ask">${icon('chat', 14)} 拿这帖去问 ${escapeHtml(post.woman)}</button>`);
             else {
                 const nick = posterOf(pf, post);
-                const known = netFriendsOf(chatId).find(c => c.netData?.nick === nick);
+                // netStranger：在评论区叫她发过照片、档案已经有了但还没加好友（lib/comment-photo.js），按钮还是"加好友"
+                const known = netFriendsOf(chatId).find(c => c.netData?.nick === nick && !c.netStranger);
                 // 没加好友不能私信：先"加好友"，对方通过了才有"私信"。
                 // 秒通过：点了加好友马上算通过，这个人的档案在后台写（pendingFriends），这时也显示"已是好友"
                 const adding = pendingFriends.has(friendKey(chatId, pf, nick));
@@ -3592,6 +3606,8 @@ function paintPostActions(screen) {
                     : `<button class="phone-btn sp-act" data-act="dm">${icon('plus', 14)} 加好友</button>`);
             }
         }
+        // 暗格男楼主已经加了好友：拉他和帖子里的她进群（E）
+        if (pf === 'dark' && post.kind === 'npc' && post.woman) { const op = netFriendsOf(chatId).find(c => DarkGroup.isDarkOp(c) && DarkGroup.opNick(c) === post.author); if (op) btns.push(`<button class="phone-btn sp-act" data-act="darkgroup" data-op="${escapeHtml(op.name)}">${icon('users', 14)} 拉他和 ${escapeHtml(post.woman)} 进群</button>`); }
         if (mine || hers) btns.push(`<button class="phone-btn sp-act" data-act="repost">${icon('share', 14)} 转发到别的平台</button>`);
         // 12-19 四个平台的帖都能转到聊天里：转给一个人，或者转进一个群
         btns.push(`<button class="phone-btn sp-act" data-act="show">${icon('send', 14)} 转发到聊天</button>`);
@@ -3603,6 +3619,7 @@ function paintPostActions(screen) {
             else if (act === 'repost') openRepostModal(pf, post.id);
             else if (act === 'show') openShowToHerModal(pf, post.id);
             else if (act === 'ask') openShowToHerModal(pf, post.id, post.woman);
+            else if (act === 'darkgroup') openDarkGroup(b.dataset.op);
         }));
     });
 }
@@ -3614,6 +3631,51 @@ const friendKey = (chatId, platform, nick) => `${chatId}|${platform}|${nick}`;
 function repaintPostActions() {
     const scr = phoneRoot?.querySelector('#smart-phone-screen');
     if (scr && currentApp !== 'messages') paintPostActions(scr); else rerender();
+}
+
+/**
+ * 让模型照这一帖写发帖人的档案（真名、岁数、长相、对他什么态度），存成"网上认识的"联系人。返回档案 nf（没写成返回 null）。
+ * 原来写在 handleDmPoster 里，原样抽出来：加好友和"在帖子下面叫楼主发照片"（lib/comment-photo.js）共用。
+ */
+async function makeNetContact({ chatId, platform, postId, post, nick, userName }) {
+    let world = _worldTextCache.text || '';
+    if (!world) {
+        try {
+            const entries = await WB.getEffectiveWorldContextEntries(State.getWorldContext());
+            if (entries.length) world = await WB.fetchWorldContextText(entries, { maxCharsPerEntry: 800 });
+        } catch { /* 没有世界书 */ }
+    }
+    const taken = (State.load().contacts || []).map(c => c.name);
+    // 卡里对新出场的女人有规定的（NPC生成 条目）：网友的岁数、身高、身材照它来
+    const npcRule = await WB.getNpcBodyRule(userName);
+    // 女网友像卡里 NPC生成 条目写的那样对他一见钟情：把条目里"她怎么对他"的那几句取出来
+    const attitude = await WB.getNpcAttitudeRule(userName);
+    const nf = await Social.generateNetFriend({
+        post: { title: post.title || '', content: post.content || post.body || '', author: nick, gender: post.gender || '' },
+        platform, userName, world, taken, npcRule, attitude,
+    });
+    if (!nf) return null;
+    if (taken.includes(nf.name)) nf.name = `${nf.name}${nf.gender === '男' ? '哥' : '儿'}`;
+    nf.friendAt = Date.now();      // 加上好友的时间
+    State.upsertContact({
+        name: nf.name, note: nf.job, title: '', net: true, netChat: chatId, hasDraw: true,
+        netFrom: { platform, postId, title: post.title || '', nick },
+        netData: nf,
+        rawContent: Social.netFriendText(nf, { userName, platform, postTitle: post.title || '', postContent: post.content || post.body || '', attitude }),
+        anchor: { prompt: nf.look }, sourceBook: [],
+    });
+    window.smartImageGen?.refreshNetAnchors?.();
+    return nf;
+}
+/** 评论区叫楼主发照片要用的几样（lib/comment-photo.js 的 prepare）：写档案、抽形象、排照片、加好友时正在写的档案。 */
+function commentPhotoDeps() {
+    return {
+        makeNetContact,
+        genRef: genRefCore,
+        planShots: planCommandShots,
+        pendingFriend: (key) => pendingFriends.get(key),
+        toast: (kind, msg) => toastr[kind]?.(msg, '', { timeOut: 5000 }),
+    };
 }
 
 /**
@@ -3632,7 +3694,10 @@ async function handleDmPoster(platform, postId, btn) {
         currentApp = 'messages'; currentThread = name; currentMessagesSubTab = 'chats';
         rerender();
     };
+    await CommentPhoto.waitStranger(friendKey(chatId, platform, nick));     // 评论区要照片时正在写这个人的档案：等它写完，是同一个人
     const known = netFriendsOf(chatId).find(c => c.netData?.nick === nick);
+    // 在评论区叫她发过照片、还没加好友的：就是这个人，秒通过，不再写一份档案（lib/comment-photo.js）
+    if (known?.netStranger) { CommentPhoto.befriend(known, { chatId, platform, post, nick, userName: ctx?.name1 || '他' }); repaintPostActions(); return; }
     if (known) { open(known.name); return; }
     const key = friendKey(chatId, platform, nick);
     // 已经通过、档案还在写：这一下点的是"私信"，等档案写完再进对话
@@ -3645,33 +3710,9 @@ async function handleDmPoster(platform, postId, btn) {
     const userName = ctx?.name1 || '他';
     const job = (async () => {
         try {
-            let world = _worldTextCache.text || '';
-            if (!world) {
-                try {
-                    const entries = await WB.getEffectiveWorldContextEntries(State.getWorldContext());
-                    if (entries.length) world = await WB.fetchWorldContextText(entries, { maxCharsPerEntry: 800 });
-                } catch { /* 没有世界书 */ }
-            }
-            const taken = (State.load().contacts || []).map(c => c.name);
-            // 卡里对新出场的女人有规定的（NPC生成 条目）：网友的岁数、身高、身材照它来
-            const npcRule = await WB.getNpcBodyRule(userName);
-            // 女网友像卡里 NPC生成 条目写的那样对他一见钟情：把条目里"她怎么对他"的那几句取出来
-            const attitude = await WB.getNpcAttitudeRule(userName);
-            const nf = await Social.generateNetFriend({
-                post: { title: post.title || '', content: post.content || post.body || '', author: nick, gender: post.gender || '' },
-                platform, userName, world, taken, npcRule, attitude,
-            });
+            if (platform === 'dark') return await darkOpAddFriend({ chatId, postId, post, nick, userName });   // 暗格楼主（D）
+            const nf = await makeNetContact({ chatId, platform, postId, post, nick, userName });
             if (!nf) return '';
-            if (taken.includes(nf.name)) nf.name = `${nf.name}${nf.gender === '男' ? '哥' : '儿'}`;
-            nf.friendAt = Date.now();      // 加上好友的时间
-            State.upsertContact({
-                name: nf.name, note: nf.job, title: '', net: true, netChat: chatId, hasDraw: true,
-                netFrom: { platform, postId, title: post.title || '', nick },
-                netData: nf,
-                rawContent: Social.netFriendText(nf, { userName, platform, postTitle: post.title || '', postContent: post.content || post.body || '', attitude }),
-                anchor: { prompt: nf.look }, sourceBook: [],
-            });
-            window.smartImageGen?.refreshNetAnchors?.();
             // 会话进聊天列表（顶上一行"你已添加了…"）
             State.activateChatThread(chatId, nf.name);
             Journal.log(chatId, {
@@ -3699,6 +3740,72 @@ async function handleDmPoster(platform, postId, btn) {
     // 人还在这个聊天、不在对话里：把按钮换成带真名的（没加上的换回"加好友"）
     if ((getContext().chatId || 'default') === chatId && !(currentApp === 'messages' && currentThread)) repaintPostActions();
 }
+
+// ── 0.25 暗格楼主（代理 D）：加好友、私聊里要照片。写法都在 lib/dark-op.js，这里只接状态、存档、记事件 ──
+/** handleDmPoster 的后台任务里，暗格帖走这里：照他发过的帖写档案、建联系人。返回联系人名字，没成返回 ''。 */
+async function darkOpAddFriend({ chatId, postId, post, nick, userName }) {
+    const cs = State.getChatState(chatId);
+    let world = _worldTextCache.text || '';
+    if (!world) {
+        try {
+            const entries = await WB.getEffectiveWorldContextEntries(State.getWorldContext());
+            if (entries.length) world = await WB.fetchWorldContextText(entries, { maxCharsPerEntry: 800 });
+        } catch { /* 没有世界书 */ }
+    }
+    const taken = (State.load().contacts || []).map(c => c.name);
+    const nd = await DarkOp.generateOpProfile({ cs, nick, post, userName, world, taken });
+    if (!nd) return '';
+    if (taken.includes(nd.name)) nd.name = `${nd.name}哥`;
+    nd.friendAt = Date.now();
+    State.upsertContact(DarkOp.makeOpContact({ chatId, post, postId, nd, userName, cs }));
+    window.smartImageGen?.refreshNetAnchors?.();
+    State.activateChatThread(chatId, nd.name);
+    Journal.log(chatId, {
+        kind: 'friend', who: [nd.name], venue: `sms:${nd.name}`,
+        text: `${userName} 在${getDarkMeta().name || '暗格'}上刷到「${nick}」发 ${post.woman || '一个女人'} 的帖${post.title ? `《${Journal.clip(post.title, 30)}》` : ''}，加了他好友；他叫 ${nd.name}`,
+    });
+    return nd.name;
+}
+/** handleSendSMS：发给暗格楼主的这一句是不是要照片，是的话定好这一回合的 12 张。 */
+function darkOpBeforeSend(chatId, thread, text) {
+    const c = State.findContact(thread);
+    if (!DarkOp.isDarkOp(c)) return null;
+    const turn = DarkOp.prepareTurn(State.getChatState(chatId), c, text);
+    State.save();
+    return turn;
+}
+/** onPromptReady：这一回合他发不发照片（不是暗格楼主返回 null）。 */
+function darkOpPhotoFlag(chatId, thread) {
+    if (!thread || isGroupThread(thread)) return null;
+    return DarkOp.photoFlag(State.getChatState(chatId), State.findContact(thread));
+}
+/** 提示词末尾"怎么写才像真人"：跟暗格楼主私聊换成他那一份（不是他返回 ''）。 */
+function darkOpStyle(req, userName, said) {
+    const thread = req?.kind === 'sms' ? (req.target || currentThread || '') : '';
+    const c = thread ? State.findContact(thread) : null;
+    if (!DarkOp.isDarkOp(c)) return '';
+    const photo = !!DarkOp.photoFlag(State.getChatState(getContext().chatId || 'default'), c);
+    return DarkOp.opStyle({ c, userName: userName || '他', photo, count: photo ? 0 : LiveStyle.pickSmsCount(said || req.text || '') });
+}
+/** onMessageReceived：他回的这一回合，要照片的换成"一两句话、一张图"交替的 12 张；不要照片的拿掉图。 */
+function darkOpAfterReply(parsed, chatId, thread, floorIdx) {
+    if (!thread || isGroupThread(thread)) return;
+    const c = State.findContact(thread);
+    if (!DarkOp.isDarkOp(c)) return;
+    const cs = State.getChatState(chatId);
+    const r = DarkOp.applyPhotoReply(parsed, { cs, c });
+    if (!r) return;
+    window.__smartPhone_lastDarkOp = { at: Date.now(), ...r };
+    if (r.photo) {
+        console.log(`[smart-phone] 暗格楼主 ${c.name} 发了 ${r.count} 张 ${r.woman} 的照片（模型写了 ${r.picsSeen} 张图的位置，补位 ${r.filled} 段话）`);
+        const userName = getContext().name1 || '他';
+        Journal.log(chatId, {
+            kind: 'dark', who: [c.name], venue: `sms:${c.name}`, ref: `darkop:floor:${floorIdx}`,
+            text: `${userName} 在私聊里跟 ${c.name}（暗格上的「${DarkOp.opNick(c)}」）要 ${r.woman} 的照片，他一口气发了 ${r.count} 张她的私房照，一张一张讲是什么时候拍的`,
+        });
+    }
+    State.save();
+}
 /** 给固定角色看的：他在网上认识了谁、聊了多少。 */
 function netFriendBriefs(chatId) {
     const cs = State.getChatState(chatId);
@@ -3723,12 +3830,16 @@ function turnNotes(req, userName, chatId) {
         if (g) {
             const members = groupMembersHere(g, chatId);
             const gmsgs = State.getChatState(chatId).groupThreads?.[gid] || [];
-            const nets = members.filter(m => m.contact.net).map(m => ({
+            // 暗格楼主不算普通网友：他认识群里他发过的女人（dark-group.js），这里只把他算成"外人"
+            const nets = members.filter(m => m.contact.net && !DarkGroup.isDarkOp(m.contact)).map(m => ({
                 name: m.nameSnapshot, gender: m.contact.netData?.gender || '女',
                 said: gmsgs.filter(x => !x.me && x.from === m.nameSnapshot).length,
             }));
-            const note = Social.groupNetNote({ userName: userName || '他', nets, fixed: members.filter(m => !m.contact.net).map(m => m.nameSnapshot) });
+            const ops = members.filter(m => DarkGroup.isDarkOp(m.contact)).map(m => m.nameSnapshot);
+            const note = Social.groupNetNote({ userName: userName || '他', nets, ops, fixed: members.filter(m => !m.contact.net).map(m => m.nameSnapshot) });
             if (note) gp.push(note);
+            const dn = DarkGroup.darkGroupNote({ userName: userName || '他', members: members.map(m => ({ name: m.nameSnapshot, contact: m.contact })), cs: State.getChatState(chatId), pic: req?.kind === 'grouppic' });
+            if (dn) gp.push(dn);
         }
         return gp.join('\n\n');
     }
@@ -3744,7 +3855,14 @@ function turnNotes(req, userName, chatId) {
     if (c && !c.net && req?.kind !== 'group' && req?.kind !== 'grouppic') {
         const jb = Social.jealousyBlock(netFriendBriefs(chatId), { userName: userName || '他', womanName: target });
         if (jb) parts.push(jb);
+        // 她在暗格上被人发过帖：他问起那件事时她照哪个经过讲（lib/dark-account.js，代理 F）
+        // 她知不知道被发了帖：帖子转给她看过（事件索引，E 的 sawPosts），或者到了第 4 回（是她自己求他发的）——跟群里一个口径
+        const csAcc = State.getChatState(chatId);
+        const acc = herAccountRule({ womanName: target, userName: userName || '他', cs: csAcc, forumName: getDarkMeta().name, knowsPost: (nick, n) => n >= 4 || DarkGroup.sawPosts(csAcc, target, nick) });
+        if (acc) parts.push(acc);
     }
+    // 暗格楼主：他发过谁、每回讲了什么；要照片的回合是那 12 张（lib/dark-op.js，代理 D）
+    if (DarkOp.isDarkOp(c) && req?.kind === 'sms') parts.push(DarkOp.turnNote({ cs: State.getChatState(chatId), c, userName: userName || '他' }));
     return parts.join('\n\n');
 }
 
@@ -4056,11 +4174,13 @@ async function handleXhsComment(postId, text) {
     const isUser = post0.from === 'user';
     const authorName = isUser ? userName : (post0.user || post0.from || '博主');
     try {
+        // 0.25 他叫博主（随机网友）发照片：先有这个人、有形象，照片备好（lib/comment-photo.js；不是的返回 null）
+        const op = isUser ? null : await CommentPhoto.prepare({ platform: 'xhs', post: post0, text, chatId, userName, deps: commentPhotoDeps() });
         const fa = isUser ? { author: { name: authorName, isUser, profile: '' } } : feedAuthorFor(chatId, 'xhs', post0, authorName);
         const replies = await generateFeedReplies({
             platform: 'xhs', userName, userComment: text, thread, imageNote: imageNote(chatId, cmtImages),
             post: { title: post0.title || '', content: post0.body || '', photoNote: post0.photoNote || '' },
-            ...fa,
+            ...fa, opPhoto: op?.note || '',
         });
         journalComment(chatId, 'xhs', post0, { authorName, isUser, text, replies });
         const post = State.findXhsPost(chatId, postId);
@@ -4072,6 +4192,7 @@ async function handleXhsComment(postId, text) {
         } else if (!replies.length) {
             toastr.warning('这回没等到回复（看看手机 API 设置）');
         }
+        if (op) CommentPhoto.finish({ op, chatId, post: State.findXhsPost(chatId, postId), userName, text });
     } finally {
         setFeedWaiting('xhs', postId, false);
         rerender();
@@ -6388,7 +6509,30 @@ function showChatDeleteMenu(threadId, isGroup, anchorEl) {
     });
 }
 
-function openCreateGroupModal() {
+// ── 暗格楼主和他帖里的女人进群（代理 E，提示词在 lib/dark-group.js）──
+/** 拉人进群以后：群里有暗格楼主和他发过的女人时，记一条"他们在群里碰上了"（只有他们知道）。added = 这一回拉进来的人。 */
+function logDarkJoin(gid, added = []) {
+    try {
+        const g = State.findGroup(gid);
+        const chatId = getContext().chatId || 'default';
+        if (!g) return;
+        const members = groupMembersHere(g, chatId).map(m => ({ name: m.nameSnapshot, contact: m.contact }));
+        for (const ev of DarkGroup.joinEvents({ userName: getContext().name1 || '他', groupName: g.name, gid, members, added, cs: State.getChatState(chatId) })) Journal.log(chatId, ev);
+    } catch (e) { console.warn('[smart-phone] 记事件（暗格楼主进群）', e); }
+}
+/** "拉她进群"：开建群的框，默认勾上这个楼主和他发过的女人（还能再勾别人）。 */
+function openDarkGroup(opName) {
+    const c = State.findContact(opName);
+    if (!c || !DarkGroup.isDarkOp(c)) return;
+    const chatId = getContext().chatId || 'default';
+    const s = State.load();
+    const here = s.worldbook?.showAllContacts ? s.contacts.filter(x => !x.net) : partitionContacts(s.contacts, getActiveBookNames()).visible;
+    openCreateGroupModal(DarkGroup.groupPreset(c, State.getChatState(chatId), here.map(x => x.name), (State.load().groups || []).filter(g => !g.deletedAt).map(g => g.name)));
+}
+
+// preset（可选）：{ name, pick: [名字] } 预先填好群名、勾上这几个人（暗格楼主"拉她进群"用）。绑在按钮上时第一个参数是点击事件，不算
+function openCreateGroupModal(preset = null) {
+    if (!Array.isArray(preset?.pick)) preset = null;
     const existing = phoneRoot?.querySelector('#phone-create-group-modal');
     if (existing) existing.remove();
     if (!phoneRoot) return;
@@ -6412,6 +6556,11 @@ function openCreateGroupModal() {
     };
     nameInput?.addEventListener('input', updateConfirm);
     memberList?.addEventListener('change', updateConfirm);
+    if (preset) {
+        if (nameInput && preset.name) nameInput.value = preset.name;
+        modal.querySelectorAll('.phone-member-checkbox').forEach((b) => { if (preset.pick.includes(b.dataset.name)) b.checked = true; });
+        updateConfirm();
+    }
 
     confirmBtn?.addEventListener('click', () => {
         const name = nameInput?.value.trim();
@@ -6433,7 +6582,9 @@ function openCreateGroupModal() {
                     text: `${getContext().name1 || '他'} 建了群「${name}」，拉进来 ${names.join('、')}${nets.length ? `（${nets.join('、')} 是他在网上认识的）` : ''}`,
                 });
             } catch (e) { console.warn('[smart-phone] 记事件', e); }
+            logDarkJoin(gid, checked.map(c => c.dataset.name).filter(Boolean));
             close();
+            currentApp = 'messages'; currentMessagesSubTab = 'chats';
             currentThread = gid;
             rerender();
         } catch (err) {
@@ -6771,7 +6922,7 @@ function openGroupSettingsModal(groupId) {
         const tag = m.isDeleted ? '(已删除)' : otherChat ? '别的聊天里的网友' : (m.hasAnchor ? '有外貌' : '无外貌');
         const tagClass = m.isDeleted || otherChat ? 'phone-anchor-deleted' : (m.hasAnchor ? 'phone-anchor-ok' : 'phone-anchor-warn');
         return `<div class="phone-group-settings-row">
-            <span>${escapeHtml(m.nameSnapshot)}${m.contact?.net ? '<small class="phone-pick-net">（网友）</small>' : ''}</span>
+            <span>${escapeHtml(m.nameSnapshot)}${m.contact?.net ? `<small class="phone-pick-net">（${escapeHtml(DarkGroup.opTag(m.contact, State.getChatState(chatIdHere)) || '网友')}）</small>` : ''}</span>
             <span class="${tagClass}">${tag}</span>
             <button type="button" class="phone-btn sp-grp-kick" data-cid="${escapeHtml(m.contactId)}" title="踢出群">踢出</button>
         </div>`;
@@ -6788,7 +6939,7 @@ function openGroupSettingsModal(groupId) {
             <label class="phone-form-label">拉人进群（勾上要拉的人，标题行上"全选"拉一整家）</label>
             <div class="phone-member-list sp-grp-add-list">${renderGrouped(groupContacts(candidates), c => `<label class="phone-member-pick">
                     <input type="checkbox" class="sp-grp-add-check" data-cid="${escapeHtml(c.id)}">
-                    <span class="phone-pick-name">${escapeHtml(c.name)}${c.net ? `<small class="phone-pick-net">（网友${c.netData?.gender === '男' ? '，男' : ''}）</small>` : ''}</span>
+                    <span class="phone-pick-name">${escapeHtml(c.name)}${c.net ? `<small class="phone-pick-net">（${escapeHtml(DarkGroup.opTag(c, State.getChatState(chatIdHere)) || `网友${c.netData?.gender === '男' ? '，男' : ''}`)}）</small>` : ''}</span>
                 </label>`, { scope: 'grp-add', selectAll: true })}</div>
             <div class="sp-grp-add-row">
                 <button type="button" class="phone-btn phone-btn-primary" id="sp-grp-add-btn" disabled>${icon('plus', 14)} 拉进来</button>
@@ -6854,10 +7005,11 @@ function openGroupSettingsModal(groupId) {
         const adds = pickedToAdd();
         if (!g || !adds.length) return;
         State.updateGroup(groupId, { members: [...(g.members || []), ...adds.map(c => ({ contactId: c.id, nameSnapshot: c.name }))] });
-        const nets = adds.filter(c => c.net).map(c => c.name);
+        const nets = adds.filter(c => c.net && !DarkGroup.isDarkOp(c)).map(c => c.name);   // 暗格楼主认识他发过的女人，不算"互不认识"（E）
         const names = adds.map(c => c.name).join('、');
         logJoin(`${userName} 把 ${names} 拉进了群「${g.name}」${nets.length ? `（${nets.join('、')} 是他在网上认识的，跟群里的人互不认识）` : ''}`,
             [...(g.members || []).map(m => m.nameSnapshot), ...adds.map(c => c.name)]);
+        logDarkJoin(groupId, adds.map(c => c.name));
         toastr.success(`${names} 进群了`);
         modal.remove();
         rerender();
