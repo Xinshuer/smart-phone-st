@@ -1361,6 +1361,7 @@ async function onPromptReady(eventData) {
             const stickerNote = eventData.dryRun || darkPhoto ? '' : Stickers.turnBlock({ kind: req.kind, names: req.kind === 'group' ? (activeGroup?.members || []).map(m => m.name) : [req.target || currentThread || ''], groupName: curGroup?.name || '', said: lastUserSaid || req.text || '' });
             const built = PhonePrompt.buildPhoneTurnPrompt({
                 floors: ctx0.chat || [], currentIdx: u.idx, request: u.mes,
+                jailbreak: LiveStyle.PLAIN_JAILBREAK,
                 head: LiveStyle.phoneHead({ userName: userName || '他' }),
                 clock: ClockHook.phoneLine(chatId0),   // v27-T 现在是周几几点
                 cast, protocol: styleRule,
