@@ -13,6 +13,7 @@ import {
     eventSource,
     event_types,
     saveSettingsDebounced,
+    saveSettings,
 } from '../../../../script.js';
 
 import * as Protocol from './lib/protocol.js';
@@ -3458,7 +3459,7 @@ DarkBatch.setup({
         DarkSeries.recordDarkRound(cs, post);
         Regulars.notePosted(cs, post, 'dark');   // notePosted：关注的楼主出了下一回进通知（v27-F）
         State.save();
-        // 写好就排上；一次刷了几帖的，等这一批都写好一起编提示词再画（lib/dark-draw.js 开头）
+        // 写好就排上；一次刷了几帖的，这一帖马上编码，等这一批都写好、都编完再画（lib/dark-draw.js 开头）
         DarkDraw.enqueuePost(chatId, post.id, job?.batch ? { batch: job.batch } : {});
     },
     onBatchClose: (chatId, batch) => DarkDraw.closeBatch(chatId, batch),
@@ -3513,6 +3514,25 @@ async function darkCanWarm(chatId, post) {
     try { return !!(await sig.canWarmFor(names)); } catch { return true; }
 }
 
+/**
+ * 这一帖每张图（按第几张）用哪个画图模型：问画图插件（modelsForContacts，照手机里现在选的模型、按族裔分），不自己猜。
+ * 两人帖每张照它标签里的 SUBJECT；同框的（SUBJECTS）跟着头一个女人（画图插件合影那一路就是按她定模型）。问不了返回 []。
+ */
+async function darkModelsOf(chatId, post) {
+    const sig = window.smartImageGen;
+    if (typeof sig?.modelsForContacts !== 'function') return [];
+    const tags = readPostImages(post).slice(0, 12);
+    const whoOf = (t) => {
+        const subs = String(Social.picAttr(t, 'SUBJECTS') || '').split(/[,，、]/).map(s => s.trim()).filter(Boolean);
+        return subs[0] || Social.picAttr(t, 'SUBJECT') || post.woman || '';
+    };
+    const who = tags.map(whoOf);
+    const names = [...new Set(who.filter(Boolean))];
+    if (!names.length) return [];
+    const map = await sig.modelsForContacts(names);
+    return who.map(n => (n && map?.[n]) || '');
+}
+
 function darkDrawOne(chatId, post, idx, picTag) {
     const cached = picUrlCache.get(picTag);
     if (typeof cached === 'string' && cached) return Promise.resolve(cached);
@@ -3547,6 +3567,9 @@ DarkDraw.setup({
     draw: darkDrawOne,
     warm: darkWarmPost,
     canWarm: darkCanWarm,
+    models: darkModelsOf,
+    // 点了停：马上存（不等 debounce；12-20 手机上停掉的那一批重开以后又自己画了）
+    flush: () => { try { saveSettings(); } catch { State.save(); } },
 });
 // 画好一张、停了：列表上只改这一帖的"图 N/12"和小图
 DarkDraw.onProgress((chatId, postId) => {
@@ -3554,7 +3577,7 @@ DarkDraw.onProgress((chatId, postId) => {
     if ((getContext().chatId || 'default') !== chatId) return;
     const screen = phoneRoot.querySelector('#smart-phone-screen');
     if (getDarkView() === 'feed') { paintDarkDraw(screen, chatId, postId); return; }
-    // 帖子详情页：还没轮到的格子跟着改那一句（等这一批 → 正在准备画图 → 排着队）
+    // 帖子详情页：还没轮到的格子跟着改那一句（正在准备画图 → 排着队）
     if (getDarkDetailId() !== postId) return;
     const text = darkQueuedText(DarkDraw.status(chatId, postId));
     screen?.querySelectorAll('.phone-image-slot.phone-pic-queued[data-feed-platform="dark"]').forEach((s) => { if (s.dataset.feedPostId === postId) s.textContent = text; });
@@ -3562,8 +3585,8 @@ DarkDraw.onProgress((chatId, postId) => {
 /** 暗格帖子里还没轮到的那张图上写的一句。 */
 function darkQueuedText(st) {
     // 窄屏三列格子：样式里只在标点处折行（style.css 的 .phone-pic-queued），所以每句在中间留一个逗号（Q1）
-    if (st === 'held') return '等这一批写好，一起画';
-    if (st === 'warming') return '正在准备画图…';
+    // 一批里写好的帖：别的帖还在写时已经在编码了，写成"正在准备画图"；全部写完、编完才"排着队"（12-20 晚）
+    if (st === 'held' || st === 'warming') return '正在准备画图…';
     return '排着队，轮到就画';
 }
 // 点了"停止画图"（停止按钮、画图插件设置里的都算）：暗格排着的全停
