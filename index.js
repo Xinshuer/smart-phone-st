@@ -75,6 +75,7 @@ import * as NetRace from './lib/net-race.js';        // 网友、暗格楼主的
 import * as AnonName from './lib/anon-name.js';     // 暗格上加的网友只知道他的网名、不知道真名（代号 X）
 import * as Backstage from './lib/backstage.js';    // 启动时清残余的后台 Session（代号 X）
 import * as RobotScrub from './lib/robot-scrub.js'; // 平常手机回合她们的回话也换机器人词（代号 Z）
+import * as Theme from './lib/theme.js';            // 夜间模式：浅色 / 夜间 / 跟着手机里的时间（0.27）
 const EXT = 'smart-phone';
 
 const IS_TOUCH_DEVICE = ('ontouchstart' in window) || /Android|iPhone|iPod/i.test(navigator.userAgent);
@@ -487,7 +488,7 @@ function injectPhoneShell() {
             <div class="smart-phone-frame">
                 <div class="smart-phone-statusbar">
                     <span class="smart-phone-time"></span>
-                    <span class="smart-phone-icons">${icon('signal', 15)}${icon('battery', 19)}</span>
+                    <span class="smart-phone-icons">${Theme.toggleButtonHtml()}${icon('signal', 15)}${icon('battery', 19)}</span>
                 </div>
                 <div class="smart-phone-screen" id="smart-phone-screen"></div>
                 <div id="phone-selection-toolbar" class="phone-sel-toolbar" style="display:none">
@@ -517,6 +518,8 @@ function injectPhoneShell() {
         </div>
     `);
     phoneRoot = document.getElementById('smart-phone-shell');
+    // 夜间模式先挂上再显示，打开手机时不会先闪一下白（lib/theme.js）；状态栏上的月亮点了，设置页开着就重画一下那三个选项
+    Theme.install(phoneRoot, { onToggle: () => { if (currentApp === 'settings') rerender(); } });
     bindGlobalEventDelegation(); // Phase B — long-press / click / selection toolbar
     // 图片加载失败不冒泡，要在捕获阶段接（电脑上的图删了、手机里还记着地址的兜底，见 onPhoneImgError）
     phoneRoot.addEventListener('error', onPhoneImgError, true);
@@ -559,6 +562,7 @@ function injectPhoneShell() {
 function updateStatusBar() {
     // 故事时间（v27-T）：不跟现实走，点它弹出调时间的面板（lib/clock-hook.js）
     $('.smart-phone-time').text(ClockHook.statusText()).attr('title', '点这里调时间');
+    Theme.apply(phoneRoot);   // "跟着手机里的时间"：时间走过 19:00 / 6:00、换了聊天，跟着换
 }
 
 // Fix: ST's <html> transform collapses the containing block height to 0.
@@ -726,6 +730,8 @@ async function rerender() {
     });
     // 外框记下现在是哪个板块：样式按板块换（帖子类的页面铺满、匿名论坛整台手机变深色）
     phoneRoot.querySelector('.smart-phone-frame')?.setAttribute('data-app', currentApp);
+    Theme.apply(phoneRoot);   // 换了聊天（各聊天的故事时间不一样）
+
     // 手机开着就算看过了：悬浮按钮上"几条没看"清零
     if (_unreadStory && !phoneRoot.classList.contains('smart-phone-hidden')) { _unreadStory = 0; syncUnreadBadge(); }
 
@@ -7129,8 +7135,8 @@ function showChatDeleteMenu(threadId, isGroup, anchorEl) {
         <div class="phone-modal" style="max-width:320px;">
             <div class="phone-modal-hd">删除聊天</div>
             <div class="phone-modal-body">
-                <p style="margin:8px 0;font-size:14px;color:#333;">确定删除聊天 ${escapeHtml(label)}？</p>
-                <p style="margin:0;font-size:12px;color:#888;">${isGroup ? '群聊将进入软删除（30 天可恢复）' : '聊天记录会清空，联系人本身保留（仍可重新开启聊天）'}</p>
+                <p style="margin:8px 0;font-size:14px;color:var(--sp-fg-333333, #333);">确定删除聊天 ${escapeHtml(label)}？</p>
+                <p style="margin:0;font-size:12px;color:var(--sp-fg-888888, #888);">${isGroup ? '群聊将进入软删除（30 天可恢复）' : '聊天记录会清空，联系人本身保留（仍可重新开启聊天）'}</p>
             </div>
             <div class="phone-modal-ft">
                 <button class="phone-btn" data-modal-cancel>取消</button>
@@ -7397,11 +7403,11 @@ function openStrangerEditModal(name) {
                 <div class="phone-form-row">
                     <label class="phone-form-label">外貌锚点 booru tags</label>
                     <textarea id="phone-stranger-core" class="phone-input" rows="4" style="width:100%;font-family:monospace;font-size:12px;">${escapeHtml(sa.core)}</textarea>
-                    <p class="phone-hint" style="font-size:11px;color:#888;margin-top:4px;">每次该角色出现时自动注入这组 tag 保持视觉一致</p>
+                    <p class="phone-hint" style="font-size:11px;color:var(--sp-fg-888888, #888);margin-top:4px;">每次该角色出现时自动注入这组 tag 保持视觉一致</p>
                 </div>
                 <div class="phone-form-row">
                     <label class="phone-form-label">出现次数 / 首次时间</label>
-                    <p style="margin:4px 0;font-size:12px;color:#666;">${sa.appearCount || 1} 次 · ${new Date(sa.firstSeen || 0).toLocaleString()}</p>
+                    <p style="margin:4px 0;font-size:12px;color:var(--sp-fg-666666, #666);">${sa.appearCount || 1} 次 · ${new Date(sa.firstSeen || 0).toLocaleString()}</p>
                 </div>
             </div>
             <div class="phone-modal-ft">
