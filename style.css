@@ -442,6 +442,18 @@ img.wc-av { object-fit: cover; }
     box-shadow: 0 3px 10px rgba(124, 58, 237, 0.5);
 }
 .phone-new-npc-reroll:active { transform: translateY(0); }
+/* v28-U5 点过一键保存以后：一行灰字，不能再点 */
+.phone-new-npc-done {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    font-size: 11px;
+    color: var(--sp-text-dim, #8a8a8a);
+    border: 1px solid currentColor;
+    border-radius: 12px;
+    opacity: 0.85;
+}
 
 /* Edit-mode bubble: textarea + 取消 / 保存 */
 .phone-bubble.bubble-editing { padding: 8px; }

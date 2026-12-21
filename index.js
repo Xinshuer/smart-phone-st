@@ -17,6 +17,8 @@ import {
 } from '../../../../script.js';
 
 import * as Protocol from './lib/protocol.js';
+import * as NpcProfile from './lib/npc-profile.js';   // v28-U5 新人物的人设（NPC_PROFILE）
+import { picErrorText } from './lib/pic-error.js';     // v28-U5 图没画出来时格子里那句话
 import * as Story from './lib/story-link.js';
 import * as PhonePrompt from './lib/phone-prompt.js';
 import * as LiveStyle from './lib/live-style.js';
@@ -27,7 +29,7 @@ import { testPhoneApi, fetchProviderModels, callPhoneApi, isInternalPromptChat, 
 import { generateStrangerComments, generateFreshFeed } from './lib/xhs-api.js';
 import { generateFreshPosts, generatePostReplies } from './lib/forum-api.js';
 import { renderMessageList, renderThread, renderMessagesSubTabs, renderContactsTab, bindContactsTab, setOpenPerson, setBatchRef, renderGroupThread, renderCreateGroupModal, renderGroupPhotoModeModal, renderGroupPhotoMemberPickModal, isGroupThread } from './lib/apps/messages.js';
-import { renderForum, bindForumHandlers, setForumView as forumSetView, getForumDetailId, BOARDS as FORUM_BOARDS } from './lib/apps/forum.js';
+import { renderForum, bindForumHandlers, setForumView as forumSetView, getForumDetailId, getForumView, BOARDS as FORUM_BOARDS } from './lib/apps/forum.js';
 import { renderMoments, bindMomentsHandlers, setMomentsView as momentsSetView } from './lib/apps/moments.js';
 import { generateContactMoments, generateMomentReplies } from './lib/moments-api.js';
 import { generateFeedReplies } from './lib/feed-reply.js';
@@ -43,6 +45,7 @@ import { herAccountRule } from './lib/dark-account.js';   // 暗格帖中的女�
 import * as DarkGroup from './lib/dark-group.js';   // 暗格楼主和他帖里的女人进群（代理 E）
 import * as DarkOp from './lib/dark-op.js';   // 加暗格楼主做好友、在私聊里跟他要照片（代理 D）
 import * as DarkOffer from './lib/dark-offer-run.js';   // 0.26 暗格楼主发帖、献妻帖、两人帖（代理 A）
+import * as NetPost from './lib/net-post.js';   // v28-U2 叫网友去暗格发帖，答应了就真发
 import * as ChatShot from './lib/chat-shot.js';         // 聊天截图（v27-P）
 import * as ChatShotUI from './lib/chat-shot-ui.js';    // 会话页顶上"截图"按钮（v27-P）
 import * as Stickers from './lib/stickers.js';   // 表情包（v27-H2）
@@ -65,12 +68,14 @@ import * as Clock from './lib/clock.js';            // 故事时间（v27-T）
 import * as ClockHook from './lib/clock-hook.js';   // 故事时间接进各处（v27-T）
 import * as Scheduler from './lib/scheduler.js';   // 事件调度（v27-S）
 import * as Notify from './lib/notify.js';         // 通知（v27-S）
+import * as Seen from './lib/seen.js';             // 看过就算已读：从哪个入口进都一样（12-21 U6）
 import * as Regulars from './lib/regulars.js';     // 网友常客、关注（v27-F）
 import * as Profile from './lib/apps/profile.js';  // 网友主页（v27-F）
 import * as NotifyApp from './lib/apps/notify.js'; // 通知页、横幅、后台事件频率（v27-S）
 import * as PhotoProv from './lib/photo-prov.js';   // 照片的来历（v27-G）
 import * as Aftermath from './lib/aftermath.js';    // 帖子是活的 + 发帖的后果（v27-E）
 import * as ReachOut from './lib/reach-out.js';     // 有人主动找他、群里自己说话（v27-C）
+import * as Errand from './lib/journal-errand.js';  // 他叫 A 去叫 B 做的事：B 知道、B 来交差（v28-U3）
 import './lib/gossip.js';                           // 她们之间传话 + 泄露的聊天截图（v27-D，自己登记到调度里）
 import * as NetRace from './lib/net-race.js';        // 网友、暗格楼主的族裔（v27-R）
 import * as AnonName from './lib/anon-name.js';     // 暗格上加的网友只知道他的网名、不知道真名（代号 X）
@@ -323,11 +328,36 @@ function openNotice(open) {
     openPhoneAt({ app });
 }
 
+// ── 12-21 U6 看过就算已读（lib/seen.js）──
+// 不管从哪个入口进的（消息列表、通知页、横幅、联系人页、人物主页、转帖、聊天页上的链接、发帖后跳过去……），
+// 各入口最后都要 rerender；rerender 画完、打开手机、后台来了新消息时按"他眼前是哪"清一次未读，入口自己不用管。
+/** 他眼前是哪一处：{ thread } | { app, postId } | { app }；手机收着、在列表页/设置页就是 null。 */
+function viewingNow() {
+    if (!phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) return null;
+    if (currentApp === 'messages') return currentThread ? { thread: String(currentThread) } : null;
+    if (currentApp === 'moments') return { app: 'moments' };
+    let v = '', id = null;
+    if (currentApp === 'forum') { v = getForumView(); id = getForumDetailId(); }
+    else if (currentApp === 'xhs') { v = xhsView(); id = xhsDetailId(); }
+    else if (currentApp === 'darkforum') { v = getDarkView(); id = getDarkDetailId(); }
+    else return null;
+    if (v === 'detail') return id ? { app: currentApp, postId: String(id) } : null;
+    return v === 'feed' ? { app: currentApp } : null;
+}
+/** 眼前这一处的未读全清：消息列表的红点、通知页那几条、底栏"通知"的数字。返回清了几处。 */
+function markViewSeen() {
+    const where = viewingNow();
+    if (!where) return 0;
+    try { return Seen.seen(State.getChatState(getContext().chatId || 'default'), where); }
+    catch (e) { console.warn('[smart-phone] 标已读', e); return 0; }
+}
+
 /** 后台做完一件事：他正看着这个聊天的手机就刷新一下（正在打字就不刷，免得把字冲掉）。 */
 function refreshAfterEvent(chatId) {
     syncUnreadBadge();
     if (!phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) return;
     if (chatId && chatId !== (getContext().chatId || 'default')) return;
+    markViewSeen();      // 他正看着的对话里来了新消息：直接算读了（正在打字、不刷新界面时也算）
     const input = phoneRoot.querySelector('#phone-input');
     if (input && document.activeElement === input && input.value) return;
     rerender();
@@ -342,10 +372,12 @@ function initSchedNotify() {
         refresh: (chatId) => refreshAfterEvent(chatId),
     });
     Notify.setup({ save: () => State.save() });
+    Seen.setup({ save: () => State.save() });
     Notify.onPush((cs, item) => {
         const chatId = curChat();
         if (State.getChatState(chatId) !== cs) return;      // 别的聊天里的事：回到那个聊天再看
         if (!phoneRoot || phoneRoot.classList.contains('smart-phone-hidden')) NotifyApp.noteHidden(chatId);
+        else if (Seen.matches(item.open, viewingNow())) markViewSeen();     // 他正看着这个对话/这一帖：不弹横幅，直接算读了（U6）
         else {
             NotifyApp.showBanner(phoneRoot, cs, item, (it) => { Notify.markRead(cs, it.id); openNotice(it.open); });
             if (currentApp === 'notify') rerender();
@@ -355,6 +387,8 @@ function initSchedNotify() {
     Notify.onRead(() => syncUnreadBadge());
     // 打开手机：悬浮按钮上"收起时来了几条"清零
     if (phoneRoot) new MutationObserver(() => {
+        // 打开手机时眼前就是那个对话（U6）：那里有没看的就算读了；收着时后台写进来的没画上，重画一次让他看到
+        if (!phoneRoot.classList.contains('smart-phone-hidden') && markViewSeen()) rerender();
         if (!phoneRoot.classList.contains('smart-phone-hidden') && NotifyApp.hiddenCount(curChat())) { NotifyApp.clearHidden(curChat()); syncUnreadBadge(); }
     }).observe(phoneRoot, { attributes: true, attributeFilter: ['class'] });
     syncUnreadBadge();
@@ -772,6 +806,7 @@ async function rerender() {
             break;
     }
     screen.innerHTML = html;
+    markViewSeen();                  // U6 画出来的是哪个对话/哪一帖，那里的未读就清掉（不管是从哪个入口进来的）
     aftermathView(chatId, screen);   // v27-E 点开一帖：把攒着的新回复写出来
 
     if (currentApp === 'messages') {
@@ -1311,6 +1346,13 @@ async function onPromptReady(eventData) {
     // 0.25 跟暗格楼主私聊：这一回合发不发照片由 lib/dark-op.js 定（发的话 12 张的画面插件定好了，模型只配话、pic 写占位）
     const darkPhoto = darkOpPhotoFlag(chatId0, currentThread);
     if (darkPhoto !== null) isImageRequest = darkPhoto;
+    // v28-U3 他叫 A 去叫 B 拍照：A 这一回不按要图的回合组；B 这儿有等着发的照片：按要图的回合组
+    if (darkPhoto === null && currentThread && !isGroupThread(currentThread) && !/命令角色发帖|实时群聊生图指令/.test(lastUserTxt)) {
+        if (isImageRequest && Errand.photoIsForOther(lastUserSaid, { teller: currentThread, people: Errand.peopleOf(State, chatId0) })) isImageRequest = false;
+        else if (!isImageRequest && !isForwardTurn && Errand.wantsPhoto(State.getChatState(chatId0), currentThread)) isImageRequest = true;
+    }
+    // v28-U2 叫网友去暗格发帖的那一回合：照片在帖子里，聊天里这一回合不发（话里有"照片""几张"也不按要图的回合组）
+    if (currentThread && NetPost.pendingFor(chatId0, currentThread)) isImageRequest = false;
     // 0.26 他要的是一张已经有的照片（"上次那张""酒店那张"）：照来历找到原图，这一回合不画新的，回来以后贴原图（lib/photo-prov.js，v27-G）
     if (!eventData.dryRun && photoResendPlan(chatId0, lastUserSaid, { forward: isForwardTurn, darkPhoto, lastUserTxt })) isImageRequest = false;
     // 0.15.0: 写图片 tag 用的几张大表（体位、服装、镜头、场景、多图叙事）不再放在提示词里，
@@ -1354,6 +1396,7 @@ async function onPromptReady(eventData) {
     if (s.api?.ownPrompt !== false) {
         try {
             const u = lastUserFloor();
+            if (!eventData.dryRun) ClockHook.markFloor(ctx0.chat?.[u.idx], chatId0);   // v28-U1 他这一楼记上故事时间（以后的回合标"隔了多久"）
             const req = Story.parsePhoneRequest(u.mes) || { kind: 'sms', target: currentThread || '' };
             const cast = [await phoneCastBlock({ req, activeGroup, forList, userName, chatId: chatId0 }), turnNotes(req, userName, chatId0), PhotoProv.pendingNote(chatId0)].filter(Boolean).join('\n\n');
             const curGroup = currentThread && isGroupThread(currentThread) ? State.findGroup(currentThread) : null;
@@ -1364,6 +1407,9 @@ async function onPromptReady(eventData) {
                 jailbreak: LiveStyle.PLAIN_JAILBREAK,
                 head: LiveStyle.phoneHead({ userName: userName || '他' }),
                 clock: ClockHook.phoneLine(chatId0),   // v27-T 现在是周几几点
+                // v28-U1 离这个对话上一条过了多久、她这会儿在干什么（放在他这句前面）；聊天记录里隔得久的地方标一行
+                timeNote: (req.kind === 'sms' || req.kind === 'group' || req.kind === 'grouppic') ? ClockHook.gapNote(chatId0, { thread: currentThread || '', members: curGroup ? (activeGroup?.members || []).map(m => m.name) : null, userName }) : '',
+                gapMark: ClockHook.gapMark(chatId0),
                 cast, protocol: styleRule,
                 style: darkOpStyle(req, userName, lastUserSaid) || LiveStyle.styleForTurn(req.kind, req.platform || '', { userName: userName || '他', count: req.kind === 'sms' && !isImageRequest ? LiveStyle.pickSmsCount(req.text || lastUserSaid) : 0, net: req.kind === 'sms' && !!State.findContact(req.target || currentThread || '')?.net, netGender: State.findContact(req.target || currentThread || '')?.netData?.gender || '', heat: req.kind === 'post' ? (pendingPostCommand?.oily || '') : '', picTurn: isImageRequest && !isForwardTurn, said: lastUserSaid || req.text || '' }),
                 currentTid: currentThread || '__global__', currentGroupName: curGroup?.name || '', userName,
@@ -1422,7 +1468,11 @@ function journalForTurn(req, chatId, curGroup, userIdx = -1) {
         if (!who) return '';
         // 发帖那一回合：开着的是她的私聊时，私聊记录已经在提示词里
         const ex = currentThread === who ? [`sms:${who}`] : [];
-        return Journal.recall(chatId, { mode: 'one', speakers: [JournalWho.speaker(chatId, who)], excludeVenues: ex, excludeRefs, budget: req?.kind === 'post' ? 1200 : 2200 });
+        // v28-U3 别人传过来、还没给他回音的话（他叫 A 去叫她做的事），和"这一句是叫她去跟别人说"
+        const uName = getContext().name1 || '';
+        const errand = req?.kind === 'sms' ? Errand.turnNote(State.getChatState(chatId), who, { userName: uName, ago: (st) => Clock.ago(State.getChatState(chatId), st) }) : { text: '', refs: [] };
+        const teller = req?.kind === 'sms' ? Errand.tellerNote(req.text, { teller: who, people: Errand.peopleOf(State, chatId), userName: uName }) : '';
+        return [Journal.recall(chatId, { mode: 'one', speakers: [JournalWho.speaker(chatId, who)], excludeVenues: ex, excludeRefs: [...excludeRefs, ...errand.refs], budget: req?.kind === 'post' ? 1200 : 2200 }), errand.text, teller].filter(Boolean).join('\n\n');
     } catch (e) {
         console.warn('[smart-phone] 索引没取出来', e);
         return '';
@@ -2110,6 +2160,8 @@ async function onMessageReceived() {
     if (parsed.sms?.length && Story.parsePhoneRequest(_userText)?.kind === 'sms') darkOpAfterReply(parsed, chatId, turnThread, idx);
     // 0.26 这一回合是叫暗格楼主发帖的：回完在后台把帖子写出来，卡片丢进这个对话（代理 A）
     if ((parsed.sms?.length || parsed.group?.length) && turnThread) DarkOffer.afterReply(chatId, isGroupThread(turnThread) ? { groupId: turnThread } : { thread: turnThread });
+    // v28-U2 叫网友去暗格发帖的回合（或者回话里网友应下来、写了 DARKPOST）：后台发帖，卡片丢进这个对话；DARKPOST 那一行不进楼层
+    if ((parsed.sms?.length || parsed.group?.length) && turnThread) { NetPost.afterReply(chatId, { ...(isGroupThread(turnThread) ? { groupId: turnThread } : { thread: turnThread }), raw: msg.mes, parsed }); msg.mes = NetPost.stripRaw(msg.mes); }
     // 0.26 "上次那张"那一回合：把原图贴在她这一回合的消息上，模型写的图不画（lib/photo-prov.js，v27-G）
     PhotoProv.applyResend(parsed, chatId, State.getChatState(chatId), { target: turnThread || '' });
 
@@ -2214,57 +2266,8 @@ async function onMessageReceived() {
     // v0.14.41 NPC_PROFILE 标签处理（在 SMS/GMSG 之前先存 strangerAnchor，
     // 这样后续 SMS 的 SUBJECT="X" 路由解析能找到 X 的 anchor）
     // v0.14.42 升级：必填字段校验 + toast 通知 + 跨重名检测
-    const savedNpcNames = []; // 本回合保存的新 NPC 名（用于后续 toast）
-    if (parsed.npcProfiles?.length) {
-        const existingContactNames = new Set(State.load().contacts.map(c => c.name));
-        // 群成员名也排除
-        const allMemberNames = new Set();
-        for (const g of (State.load().groups || [])) {
-            for (const m of (g.members || [])) {
-                if (m.nameSnapshot) allMemberNames.add(m.nameSnapshot);
-            }
-        }
-        for (const npc of parsed.npcProfiles) {
-            if (existingContactNames.has(npc.name)) {
-                console.warn(`[smart-phone v0.14.42] NPC_PROFILE "${npc.name}" 跟现有联系人重名，跳过`);
-                toastr.warning(`AI 引入的 NPC「${npc.name}」跟现有联系人重名，已忽略人设`);
-                continue;
-            }
-            if (allMemberNames.has(npc.name)) {
-                console.warn(`[smart-phone v0.14.42] NPC_PROFILE "${npc.name}" 跟群成员重名，跳过`);
-                toastr.warning(`AI 引入的 NPC「${npc.name}」跟群成员重名，已忽略人设`);
-                continue;
-            }
-            // v0.14.42 必填字段校验
-            if (!npc.validation?.valid) {
-                console.warn(`[smart-phone v0.14.42] NPC_PROFILE "${npc.name}" 不合格：${(npc.validation?.missing || []).join(', ')}`);
-                toastr.warning(`AI 引入的 NPC「${npc.name}」人设不完整（缺：${(npc.validation?.missing || []).join(', ')}），plugin 未保存。点 ↩ 重新生成可能修正。`, '', { timeOut: 8000 });
-                continue;
-            }
-            if (!npc.coreBooru) {
-                console.warn(`[smart-phone v0.14.42] NPC_PROFILE "${npc.name}" 缺外貌 booru，跳过`);
-                toastr.warning(`AI 引入的 NPC「${npc.name}」缺外貌 booru，下次出现会换样。点 ↩ 重新生成可能修正。`);
-                continue;
-            }
-            State.saveStrangerAnchor(chatId, npc.name, {
-                kind: npc.kind,
-                core: npc.coreBooru,
-                profile: npc.profile,
-                worldbook: npc.worldbook,
-                picTagSource: npc.profile.slice(0, 200),
-            });
-            savedNpcNames.push(npc.name);
-            console.log(`[smart-phone v0.14.42] NPC_PROFILE 已缓存: ${npc.name} (${npc.kind})`);
-        }
-        // 汇总 toast
-        if (savedNpcNames.length > 0) {
-            toastr.success(
-                `AI 引入了 ${savedNpcNames.length} 个新 NPC：${savedNpcNames.join('、')}\n（已缓存外貌锚 + 完整人设）`,
-                '新 NPC 出现',
-                { timeOut: 6000 },
-            );
-        }
-    }
+    // v28-U5 存法搬到 lib/npc-profile.js（主动消息那边也用）
+    const savedNpcNames = parsed.npcProfiles?.length ? NpcProfile.saveNpcProfiles(chatId, parsed.npcProfiles, { pics: [...(parsed.sms || []), ...(parsed.group || [])] }) : []; // 本回合保存的新 NPC 名
 
     // v0.14.42 检测"AI 用了 SUBJECT 但没输 NPC_PROFILE"的情况
     // 即 SMS/GMSG 的 SUBJECT="X" 但 X 不在联系人 / 不在群成员 / 不在本回合 NPC_PROFILE
@@ -2284,10 +2287,11 @@ async function onMessageReceived() {
         }
         if (orphanSubjects.size > 0) {
             const names = [...orphanSubjects].join('、');
-            toastr.warning(
-                `AI 用 SUBJECT="${names}" 但没输 NPC_PROFILE 提供该 NPC 人设。图会出但视觉锚无法保存，下次出现会变样。建议点 ↩ 重新生成。`,
-                'NPC 人设缺失',
-                { timeOut: 8000 },
+            // v28-U5 画图插件画她第一张照片时会照图记下长相（陌生人锚），气泡下面随后出"一键保存"；只是没有文字人设
+            toastr.info(
+                `「${names}」这回没写人设，长相会照她第一张照片记下来，加进通讯录以后档案里只有长相。想要完整人设可以点 ↩ 重新生成。`,
+                '新人物',
+                { timeOut: 6000 },
             );
             console.warn(`[smart-phone v0.14.42] orphan SUBJECT: ${[...orphanSubjects].join(', ')} — 无对应 NPC_PROFILE`);
         }
@@ -2297,13 +2301,16 @@ async function onMessageReceived() {
     // 场景：AI 介绍新 NPC 时写了 <NPC_PROFILE name="柳寒烟"...> + 一条来自联系人(岳清霜)的 SMS
     // 含 <pic> 但忘了写 SUBJECT="柳寒烟" → 默认按 FROM=岳清霜 路由 → 图用了 岳清霜 anchor
     // 修法：找无 subject 且 from != 新 NPC 的 SMS pic，按顺序赋值给同回合的 savedNpcNames
-    if (savedNpcNames.length > 0 && parsed.sms?.length) {
+    // v28-U5 只给这一回合还没有照片的新人物配：原来不管她有没有写了 SUBJECT 的照片，都把引荐人自己那张自拍改成她
+    const npcMsgs = [...(parsed.sms || []), ...(parsed.group || [])];
+    const noPicYet = savedNpcNames.filter(n => !npcMsgs.some(x => x.pic && (x.subject === n || (!x.subject && x.from === n))));
+    if (noPicYet.length > 0 && parsed.sms?.length) {
         const candidates = parsed.sms.filter(s =>
             s.pic && !s.subject && !savedNpcNames.includes(s.from)
         );
-        for (let i = 0; i < Math.min(candidates.length, savedNpcNames.length); i++) {
-            candidates[i].subject = savedNpcNames[i];
-            console.log(`[smart-phone v0.14.48] 自动关联 SMS pic → SUBJECT="${savedNpcNames[i]}"（AI 忘写 SUBJECT 时兜底）`);
+        for (let i = 0; i < Math.min(candidates.length, noPicYet.length); i++) {
+            candidates[i].subject = noPicYet[i];
+            console.log(`[smart-phone v0.14.48] 自动关联 SMS pic → SUBJECT="${noPicYet[i]}"（AI 忘写 SUBJECT 时兜底）`);
         }
         // 群聊同处理
         if (parsed.group?.length) {
@@ -2311,12 +2318,20 @@ async function onMessageReceived() {
                 g.pic && !g.subject && !savedNpcNames.includes(g.from)
             );
             // 群聊 candidate 是 fallback 接下一批 — 从 candidates.length 开始
-            const offset = Math.min(candidates.length, savedNpcNames.length);
-            for (let i = 0; i < Math.min(gcandidates.length, savedNpcNames.length - offset); i++) {
-                gcandidates[i].subject = savedNpcNames[offset + i];
-                console.log(`[smart-phone v0.14.48] 自动关联 GMSG pic → SUBJECT="${savedNpcNames[offset + i]}"`);
+            const offset = Math.min(candidates.length, noPicYet.length);
+            for (let i = 0; i < Math.min(gcandidates.length, noPicYet.length - offset); i++) {
+                gcandidates[i].subject = noPicYet[offset + i];
+                console.log(`[smart-phone v0.14.48] 自动关联 GMSG pic → SUBJECT="${noPicYet[offset + i]}"`);
             }
         }
+    }
+    // v28-U5 "一键保存"挂在 subject 是她（或她自己发）的那条消息下面。这一回合哪条都不是（只用文字介绍了她）时，
+    // 挂在头一条提到她名字的消息上；都没提到就挂在最后一条，不然人设存了、按钮哪儿都不出来
+    for (const n of savedNpcNames) {
+        if (npcMsgs.some(x => x.subject === n || x.from === n)) continue;
+        const free = npcMsgs.filter(x => !x.me && !x.subject && !x.pic);
+        const host = free.find(x => String(x.content || '').includes(n)) || free[free.length - 1];
+        if (host) { host.subject = n; console.log(`[smart-phone] 「${n}」的一键保存挂在：${String(host.content || '').slice(0, 30)}`); }
     }
 
     // v0.14.85 ⭐ Bug B 反向校验：NPC_PROFILE 保存了但同回合没有任何 pic 含其名
@@ -2347,9 +2362,9 @@ async function onMessageReceived() {
         }
         const noPicNpcs = savedNpcNames.filter(n => !npcsWithPic.has(n));
         if (noPicNpcs.length > 0) {
-            toastr.warning(
-                `新 NPC「${noPicNpcs.join('、')}」已加人设但 AI 没出对应 pic。可点该联系人的「AI」按钮手动生成视觉档案图，或点「重新生成」让 AI 补图。`,
-                'NPC 缺图',
+            toastr.info(
+                `「${noPicNpcs.join('、')}」这回没配照片。点她下面的"一键保存"加进通讯录以后，到联系人页点开她"抽一张形象"就能看到她的样子；也可以点 ↩ 重新生成让她配张照片。`,
+                '新人物',
                 { timeOut: 8000 },
             );
             console.warn(`[smart-phone v0.14.85] NPC_PROFILE 缺配套 pic: ${noPicNpcs.join(', ')}`);
@@ -2383,6 +2398,7 @@ async function onMessageReceived() {
                 : null;
             const jpost = jreq.kind === 'post' ? ([...(parsed.moments || []), ...(parsed.forum || []), ...(parsed.xhs || [])].find(p => p.commandedByUser) || null) : null;
             Journal.logTurn(chatId, { req: jreq, parsed, post: jpost, ref: `floor:${idx}`, group: journalGroup(jg) });
+            Errand.afterTurn(chatId, { req: jreq, parsed, floorIdx: idx });   // v28-U3 他叫她去跟别人说的话：记给那个人、排她来交差
         }
     } catch (e) { console.warn('[smart-phone] 这一回合没记进索引', e); }
 
@@ -2432,6 +2448,7 @@ async function onMessageReceived() {
             msg.extra.smartPhoneThread = turnThread || '__global__';
         }
     }
+    if (msg.extra?.smartPhoneOriginal) ClockHook.markFloor(msg, ctx.chatId || 'default', { force: true });   // v28-U1 她这一楼记上故事时间（收进手机的最后一条）
 
     // v0.14.29 双模式 strip 策略：
     //   STRICT mode（user 点了手机 UI 按钮）→ 整条替换为 📱（PHONE 块已路由到 UI，prose 是泄漏）
@@ -2473,6 +2490,8 @@ function wireBubbleEditing(screen) {
             // Ignore clicks on the pencil itself (pencil has its own handler below)
             if (e.target.closest('.bubble-edit-pencil')) return;
             if (e.target.closest('.bubble-edit-textarea, .bubble-edit-cancel, .bubble-edit-save')) return;
+            // v28-U5 气泡下面的"新认识 X · 一键保存""换"：交给 phoneRoot 上的处理（这里 stopPropagation 会把这一下吃掉，没配图的那条点不动）
+            if (e.target.closest('.phone-new-npc-chip, .phone-new-npc-reroll')) return;
             // 点的是气泡里那张转发的帖子卡片：跳到那一帖（这里不拦的话，下面的 stopPropagation 会把这一下吃掉）
             const fwd = e.target.closest('.sp-fwd-card');
             if (fwd && !bubble.classList.contains('bubble-editing')) {
@@ -2651,6 +2670,7 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
         const safeOoc = Protocol.makeRequestSafe(ooc);
         const groupLabel = forward ? `${shown || ''}〔转发了${forward.pfName || ''}的一帖〕` : text;
         DarkOffer.beforeSend(chatId, { groupId: currentThread, text: (forward || sticker) ? '' : text });   // 群里叫暗格楼主发帖（代理 A）
+        NetPost.beforeSend(chatId, { groupId: currentThread, text: (forward || sticker) ? '' : text });     // 群里叫网友去暗格发帖（v28-U2）
         journalSent(chatId, { kind: 'group', group: group.name, text: groupLabel }, group);
         ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'group', group: group.name, text: groupLabel })} <Request: ${safeOoc}>`);
         ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -2665,6 +2685,7 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
     }
     // 单聊原逻辑
     const _darkTurn = darkOpBeforeSend(chatId, currentThread, (forward || relay) ? '' : text);   // 暗格楼主：这句要不要照片（D）
+    NetPost.beforeSend(chatId, { thread: currentThread, text: forward || sticker ? '' : (relay ? (shown || '') : text), relay });   // 叫网友去暗格发帖（v28-U2）
     // v0.14.2 兜底：发消息时自动激活该 thread（保险，避免某些路径漏激活）
     State.activateChatThread(chatId, currentThread);
     State.appendMessages(chatId, [{
@@ -3716,7 +3737,7 @@ async function darkMoreReplies(postId, { want = 0 } = {}) {
             const replies = await Social.generateCommandedDarkReplies({ post, forum, heat: post.heat || 'spicy' });
             if (replies.length) { post.replies.push(...replies); post.likes = (post.likes || 0) + replies.length * (5 + Math.floor(Math.random() * 15)); State.save(); }
             else toastr.warning('这回没等到回复（看看手机 API 设置）');
-        } else if (post.kind === 'user') {
+        } else if (post.kind === 'user' || post.kind === 'net') {   // net：网友替他发的那一帖（v28-U2，mode share）
             const replies = await generateDarkUserReplies({ post, nick: post.author, userName: ctx?.name1 || '他', forum, woman: w });
             if (replies.length) { post.replies.push(...replies); post.likes = (post.likes || 0) + replies.length * (3 + Math.floor(Math.random() * 9)); State.save(); }
             else toastr.warning('这回没等到回复（看看手机 API 设置）');
@@ -4405,6 +4426,20 @@ DarkOffer.setup({
     rerender: () => rerender(),
     toast: (kind, msg) => toastr[kind]?.(msg, '', { timeOut: 5000 }),
 });
+// v28-U2 叫网友去暗格发帖（lib/net-post.js）用到的 index.js 里的东西
+NetPost.setup({
+    userName: () => getContext().name1 || '他',
+    darkName: () => getDarkMeta().name || '暗格',
+    darkForumEntry: () => darkForumEntry(),
+    darkWomanInfo: (chatId, name) => darkWomanInfo(chatId, name),
+    womenNames: () => darkForumWomen().map(w => w.name),
+    groupsHere: (chatId) => visibleGroups().map(g => ({ id: g.id, name: g.name, members: groupMembersHere(g, chatId).map(m => ({ name: m.nameSnapshot, contact: m.contact })) })),
+    planShots: ({ who, instruction, n, platform }) => planCommandShots({ who, instruction, n, platform }),
+    imageNote: (chatId, images, max) => imageNote(chatId, images, max),
+    subjectOf: (chatId, x) => Social.picAttr(/^<pic/i.test(String(x || '').trim()) ? x : (picTagOfUrl(chatId, x) || ''), 'SUBJECT'),
+    rerender: () => rerender(),
+    toast: (kind, msg) => toastr[kind]?.(msg, '', { timeOut: 5000 }),
+});
 // v27-R 网友、暗格楼主的族裔（lib/net-race.js）：卡里人物的族裔从画图插件读（它读画图条目），画图插件没装就自己读"画图·"条目
 NetRace.setup({
     chatState: () => State.getChatState(getContext().chatId || 'default'),
@@ -4496,6 +4531,8 @@ function turnNotes(req, userName, chatId) {
             if (dn) gp.push(dn);
             const on = DarkOffer.groupTurnNote(chatId, gid);   // 群里叫暗格楼主发帖的那一回合（代理 A）
             if (on) gp.push(on);
+            const np = NetPost.groupTurnNote(chatId, gid, userName || '他');   // 群里叫网友去暗格发帖（v28-U2）
+            if (np) gp.push(np);
         }
         return gp.join('\n\n');
     }
@@ -4519,6 +4556,8 @@ function turnNotes(req, userName, chatId) {
     }
     // 暗格楼主：他发过谁、每回讲了什么；要照片的回合是那 12 张（lib/dark-op.js，代理 D）
     if (DarkOp.isDarkOp(c) && req?.kind === 'sms') parts.push(DarkOp.turnNote({ cs: State.getChatState(chatId), c, userName: userName || '他' }));
+    // 网友：叫他（她）去暗格发帖的那一回合怎么应；没认出来时 DARKPOST 那一句（lib/net-post.js，v28-U2）
+    if (NetPost.isNetPoster(c) && req?.kind === 'sms') { const np = NetPost.turnNote(chatId, c, userName || '他'); if (np) parts.push(np); }
     return parts.join('\n\n');
 }
 
@@ -5178,7 +5217,7 @@ async function handleGenRef(name, btn) {
         if (btn) { btn.textContent = origText; btn.disabled = false; }
         if (err?.stopped) return;      // 点了"停止所有画图"：按钮回到没抽的样子，提示画图插件那边给了
         console.error(err);
-        toastr.error(`生成失败: ${err.message || err}`);
+        toastr.error(`${name} 的形象没画出来：${picErrorText(err)}。再点一次"抽一张形象"重试`);   // v28-U5 不摆 ComfyUI 的原文
     }
 }
 
@@ -6843,10 +6882,16 @@ function showPicWorking(slot, picTag) {
 function showPicFailed(slot, picTag, screen, reason) {
     picStartedAt.delete(picTag);
     slot.classList.add('phone-pic-failed');
-    slot.innerHTML = `没画出来：${escapeHtml(String(reason || '原因不明').slice(0, 120))}<br><span class="phone-pic-retry">点这里再画一次</span>`;
+    // v28-U5 画图插件抛的原文（常是一长串 ComfyUI 的 JSON）换成一句人话，原文放 title 和控制台
+    const rawReason = String(reason?.message || reason || '原因不明');
+    if (rawReason.length > 120) console.warn('[smart-phone] 这张图没画出来：', rawReason);
+    slot.title = rawReason.slice(0, 600);
+    slot.innerHTML = `没画出来：${escapeHtml(picErrorText(reason))}<br><span class="phone-pic-retry">点这里再画一次</span>`;
     slot.addEventListener('click', (e) => {
         e.stopPropagation();
         picUrlCache.delete(picTag);
+        slot.classList.remove('phone-pic-failed');   // v28-U5 重画时去掉"没画出来"的样子和原文
+        slot.removeAttribute('title');
         slot.removeAttribute('data-loaded');
         slot.dataset.reroll = '1';
         triggerPicSlots(slot.closest('#smart-phone-screen') || screen);
@@ -7119,7 +7164,13 @@ window.smartPhone = {
     resolveGroupMembers: (group) => State.resolveGroupMembers(group),
     // v0.14.8 陌生人锚点 API（smart-image-gen 调用，chat-scoped）
     getStrangerAnchor: (chatId, name) => State.getStrangerAnchor(chatId, name),
-    saveStrangerAnchor: (chatId, name, data) => State.saveStrangerAnchor(chatId, name, data),
+    // v28-U5 画图插件画第一张时替没写人设的新人物记下长相：记下的是新的人，刷新一下，气泡下面的"一键保存"马上出来（原来要等下一次重画界面）
+    saveStrangerAnchor: (chatId, name, data) => {
+        const fresh = !State.getStrangerAnchor(chatId, name);
+        const ok = State.saveStrangerAnchor(chatId, name, data);
+        if (ok && fresh) { clearTimeout(window.__spStrangerRefresh); window.__spStrangerRefresh = setTimeout(() => refreshAfterEvent(chatId), 400); }
+        return ok;
+    },
     incrementStrangerAppearCount: (chatId, name) => State.incrementStrangerAppearCount(chatId, name),
     listStrangerAnchors: (chatId) => State.listStrangerAnchors(chatId),
     removeStrangerAnchor: (chatId, name) => State.removeStrangerAnchor(chatId, name),
