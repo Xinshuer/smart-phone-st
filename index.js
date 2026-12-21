@@ -1510,7 +1510,11 @@ async function phoneCastBlock({ req, activeGroup, forList, userName, chatId }) {
     const ch = ctx.characters?.[ctx.characterId] || {};
     const card = [ch.description, ch.scenario].filter(Boolean).join('\n');
     const shown = new Set(profiles.map(p => p.name));
+    // v28-U7 卡里"她们怎么对他"的规矩（宠溺、零抗拒、位次、嫌弃……）；跟网友一对一聊的回合不带（网友不是卡里的人）
+    const netOnly = profiles.length === 1 && !!State.findContact(profiles[0].name)?.net;
+    const conduct = netOnly ? '' : await WB.getConductRules({ userName: userName || '他', fill });
     return PhonePrompt.buildCastBlock({
+        conduct,
         userName: userName || '他',
         persona: fill(ctx.powerUserSettings?.persona_description || ''),
         profiles, world: fill(_worldTextCache.text), card: fill(card),
