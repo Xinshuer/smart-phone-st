@@ -28,7 +28,7 @@ import { generatePicPromptForContext, generatePicPromptViaPhoneApi } from './lib
 import { testPhoneApi, fetchProviderModels, callPhoneApi, isInternalPromptChat, internalInFlight } from './lib/phone-api.js';
 import { generateStrangerComments, generateFreshFeed } from './lib/xhs-api.js';
 import { generateFreshPosts, generatePostReplies } from './lib/forum-api.js';
-import { renderMessageList, renderThread, renderMessagesSubTabs, renderContactsTab, bindContactsTab, setOpenPerson, setBatchRef, renderGroupThread, renderCreateGroupModal, renderGroupPhotoModeModal, renderGroupPhotoMemberPickModal, isGroupThread } from './lib/apps/messages.js';
+import { renderMessageList, renderThread, renderMessagesSubTabs, renderContactsTab, bindContactsTab, setOpenPerson, setBatchRef, renderGroupThread, renderCreateGroupModal, renderGroupPhotoModeModal, renderGroupPhotoMemberPickModal, isGroupThread, setSelfOpen, isSelfOpen } from './lib/apps/messages.js';
 import { renderForum, bindForumHandlers, setForumView as forumSetView, getForumDetailId, getForumView, BOARDS as FORUM_BOARDS } from './lib/apps/forum.js';
 import { renderMoments, bindMomentsHandlers, setMomentsView as momentsSetView } from './lib/apps/moments.js';
 import { generateContactMoments, generateMomentReplies } from './lib/moments-api.js';
@@ -82,6 +82,8 @@ import * as AnonName from './lib/anon-name.js';     // 暗格上加的网友只�
 import * as Backstage from './lib/backstage.js';    // 启动时清残余的后台 Session（代号 X）
 import * as RobotScrub from './lib/robot-scrub.js'; // 平常手机回合她们的回话也换机器人词（代号 Z）
 import * as Theme from './lib/theme.js';            // 夜间模式：浅色 / 夜间 / 跟着手机里的时间（0.27）
+import * as Meet from './lib/meet.js';              // v28-U8 当面相处（规矩、文字）
+import * as MeetRun from './lib/meet-run.js';       // v28-U8 当面相处接进各处、他自己的形象
 const EXT = 'smart-phone';
 
 const IS_TOUCH_DEVICE = ('ontouchstart' in window) || /Android|iPhone|iPod/i.test(navigator.userAgent);
@@ -394,6 +396,55 @@ function initSchedNotify() {
     syncUnreadBadge();
 }
 
+// ── v28-U8 当面相处（lib/meet-run.js）：拿不到的几样接进去；聊天页上方"离开"、联系人页"我的形象"的按钮 ──
+function initMeet() {
+    MeetRun.setup({
+        castBlock: (o) => phoneCastBlock(o),
+        journalForTurn: (req, chatId, g, i) => journalForTurn(req, chatId, g, i),
+        isGroup: (tid) => isGroupThread(tid),
+        groupMembers: (g, chatId) => groupMembersHere(g, chatId),
+        rerender: () => rerender(),
+        refImageInUse: (url) => refImageInUse(url),
+    });
+    Clock.onAdvance((cs, from, to) => MeetRun.onClockJump(cs, from, to));
+    if (!phoneRoot || phoneRoot.dataset.meetBound) return;
+    phoneRoot.dataset.meetBound = '1';
+    phoneRoot.addEventListener('click', async (e) => {
+        const leave = e.target.closest?.('.sp-meet-leave');
+        if (leave) { e.preventDefault(); MeetRun.leaveNow(leave.dataset.thread || currentThread); return; }
+        const head = e.target.closest?.('.pp-self-head');
+        if (head) { e.preventDefault(); setSelfOpen(!isSelfOpen()); if (isSelfOpen()) MeetRun.ensureSelfLook().then(() => rerender()).catch(() => {}); rerender(); return; }
+        const gen = e.target.closest?.('.sp-self-gen');
+        if (gen) {
+            e.preventDefault();
+            if (gen.disabled) return;
+            const orig = gen.textContent; gen.textContent = '正在画…'; gen.disabled = true;
+            try {
+                try { await MeetRun.genSelfRef(); } catch (err) { if (!err?.modelSwitched) throw err; if (!MeetRun.selfEntry().anchor?.referenceImage) await MeetRun.genSelfRef(); }
+                toastr.success(MeetRun.selfEntry().anchor?.locked ? '你的形象照原样重画好了，还是定下来的' : '你的形象抽好了，满意就点「就用这张」');
+            } catch (err) {
+                if (!err?.stopped) toastr.error(`你的形象没画出来：${picErrorText(err)}。再点一次重试`);
+            }
+            gen.textContent = orig; gen.disabled = false;
+            rerender();
+            return;
+        }
+        if (e.target.closest?.('.sp-self-lock')) { e.preventDefault(); const on = MeetRun.lockSelf(); toastr.info(on ? '你的形象定下来了：当面的场景图里画到你都照它' : '解除了，可以重新抽'); rerender(); return; }
+        const re = e.target.closest?.('.sp-self-fromcard');
+        if (re) {
+            e.preventDefault(); re.disabled = true; re.textContent = '正在照卡里写…';
+            try { await MeetRun.ensureSelfLook({ force: true }); toastr.success('照卡里写好了'); } catch { toastr.warning('没写成，过一会儿再试'); }
+            rerender();
+        }
+    });
+    phoneRoot.addEventListener('change', (e) => {
+        const inp = e.target.closest?.('.sp-self-field');
+        if (!inp) return;
+        MeetRun.editSelf({ [inp.dataset.field]: inp.value });
+        toastr.info('改好了：以后画到你都照这个（已经抽的形象不会变，想要新样子点"换一张"）');
+    });
+}
+
 // ── v27-E 帖子是活的 + 发帖的后果（lib/aftermath.js）：这里只把存盘、事件记录、"更多回复"、加网友接上 ──
 function initAftermath() {
     Aftermath.setup({
@@ -563,6 +614,7 @@ function injectPhoneShell() {
     try { State.migrateRefLocks(); } catch (e) { console.warn('[smart-phone] 形象锁定的老数据没搬成', e); }
     try { initSchedNotify(); } catch (e) { console.warn('[smart-phone] 事件调度、通知没接上', e); }   // v27-S
     try { initAftermath(); } catch (e) { console.warn('[smart-phone] 帖子后果没接上', e); }   // v27-E
+    try { initMeet(); } catch (e) { console.warn('[smart-phone] 当面相处没接上', e); }   // v28-U8
 
     $('.smart-phone-tab').on('click', (e) => {
         currentApp = e.currentTarget.dataset.app;
@@ -1294,6 +1346,26 @@ async function onPromptReady(eventData) {
         }
     }
 
+    // v28-U8 当面相处的回合（他说"我来了"、当面说的做的、"我走了"）：整份提示词换成当面的写法（lib/meet-run.js），不带短信的那几段
+    {
+        const u = lastUserFloor();
+        const mreq = MeetRun.isMeetTurn(u.mes);
+        if (mreq) {
+            try {
+                if (!eventData.dryRun) ClockHook.markFloor(ctx0.chat?.[u.idx], chatId0);
+                const built = await MeetRun.buildPrompt({ req: mreq, thread: replyThread(chatId0, u.mes), activeGroup, forList, userIdx: u.idx, userMes: u.mes, dryRun: !!eventData.dryRun });
+                const host = PhonePrompt.hostOwnedMessages(eventData.chat);
+                eventData.chat.splice(0, eventData.chat.length, ...host, ...built.messages);
+                const chars = built.messages.reduce((n, m) => n + String(m.content || '').length, 0);
+                window.__smartPhone_lastOwnPrompt = { at: Date.now(), kind: 'meet', chars, messages: built.messages.length, host: host.length, ...built.stats };
+                if (!eventData.dryRun) console.log(`[smart-phone] 当面相处的回合（${mreq.meetState}）：${built.messages.length} 条 ${chars} 字`);
+                return;
+            } catch (e) {
+                console.error('[smart-phone] 当面的提示词没组成，这一回合照手机回合发', e);
+            }
+        }
+    }
+
     // v0.14.8 传当前 SD 模型 → protocol 按 model 给陌生角色不同 pic prompt 建议
     const currentModel = s.imageGen?.currentModel || 'wai_anihentai';
 
@@ -1418,7 +1490,8 @@ async function onPromptReady(eventData) {
                 // 她（她们）知道的、手机上别处的事（索引里按谁知道什么挑过）
                 memory: journalForTurn(req, chatId0, curGroup, u.idx),
                 // 这个对话里后台写进来的消息（她主动找他、群里自己聊的）不在楼层里，按楼层位置插回去（v27-C）
-                extras: ReachOut.promptItems(State.getChatState(chatId0), { thread: currentThread || '', userName, groupName: curGroup?.name || '' }),
+                // v28-U8 "到了她那儿""见过面"那两条分隔也按楼层插回去（他走了以后再发短信，她知道刚才当面见过）
+                extras: [...ReachOut.promptItems(State.getChatState(chatId0), { thread: currentThread || '', userName, groupName: curGroup?.name || '' }), ...Meet.promptItems(State.getChatState(chatId0), { thread: currentThread || '', userName })].sort((a, b) => a.floorAt - b.floorAt),
             });
             // 表情包那一段放在整份提示词最后（放在写法前面会被写法末尾"这一回合只回 1 条文字消息"盖掉，v27-H2 实测）
             if (stickerNote) built.messages.push({ role: 'system', content: stickerNote });
@@ -1563,7 +1636,8 @@ function normalizeGroupTimes(groupArr, minBaseline = null) {
 function _stripPicPromptForHistory(text) {
     if (!text) return '';
     // <pic prompt="..." (其他属性)/> → <pic (其他属性)/>
-    return text.replace(/<pic\s+prompt="[^"]*"([^>]*)\/>/gi, (_m, rest) => `<pic${rest ? rest.trimStart() : ''}/>`.replace(/<pic\s+\/>/, '<pic/>'));
+    // v28-U8 prompt 后面还有属性（SUBJECTS=…）时中间留一个空格（原来拼成了 "<picSUBJECTS=…"，下一回合认不出是图）
+    return text.replace(/<pic\s+prompt="[^"]*"([^>]*)\/>/gi, (_m, rest) => (String(rest || '').trim() ? `<pic ${String(rest).trim()}/>` : '<pic/>'));
 }
 
 // v0.14.66 重建 PHONE 块给 AI 历史用 — 仅 prose-fallback 场景
@@ -1853,6 +1927,8 @@ function routeGroupMessages(chatId, groupMsgs, preferOpen, sid = '') {
             subject: g.subject, // v0.14.41 单数 SUBJECT，A 发 B 照片时填 B
             ...(sid ? { sid } : {}),
             ...(g.type === 'sticker' ? { type: 'sticker', sticker: g.sticker, emo: g.emo } : {}),   // 群里发的表情包（v27-H2）
+            // v28-U8 当面相处：场景（type scene、scene 描写）、分隔（meet-start）、当面说的话（meet 编号）
+            ...(g.meet ? { meet: g.meet, ...(g.type === 'scene' || /^meet-/.test(g.type || '') ? { type: g.type, scene: g.scene || '', place: g.place || '', sys: !!g.sys, floorAt: g.floorAt } : {}) } : {}),
         });
         byGroup.set(targetGroup.id, arr);
     }
@@ -2060,6 +2136,10 @@ async function onMessageReceived() {
         }
         return;
     }
+
+    // v28-U8 当面相处的回合：MEET 换成场景图 + 她当面说的话（私聊进 parsed.sms、群进 parsed.group），他刚到的往前走路上的时间
+    let meetInfo = null;
+    try { meetInfo = MeetRun.afterParse(parsed, { chatId: ctx.chatId || 'default', thread: turnThread, userMes: lastUserFloor(idx).mes, userIdx: lastUserFloor(idx).idx }); } catch (e) { console.warn('[smart-phone] 当面的回话没收好', e); }
 
     // 代号 Z：她们（固定女角色、网友）回的文字气泡换机器人词（lib/robot-scrub.js；他的话、图片标签、表情包、名字不碰）
     try { RobotScrub.scrubReply(parsed, { userName: ctx.name1 || '' }); } catch (e) { console.warn('[smart-phone] 回话换词没成', e); }
@@ -2393,6 +2473,7 @@ async function onMessageReceived() {
     if (parsed.hongbao?.length) State.appendMessages(chatId, parsed.hongbao);
     if (parsed.voice?.length) State.appendMessages(chatId, parsed.voice);
     if (parsed.group?.length) routeGroupMessages(chatId, parsed.group, turnThread ? (isGroupThread(turnThread) ? turnThread : false) : true, batchSid);
+    try { MeetRun.afterAppend(chatId, meetInfo); } catch (e) { console.warn('[smart-phone] 当面结束没记上', e); }   // v28-U8 他说"我走了"：留一条"见过面"
     // 12-19 这一回合记进索引（lib/journal.js）。发出去时记过一条只有他那句话的，这里按同一层楼换成带她回话的；
     // 重新生成、换一条也是同一层楼，换掉旧的那条
     try {
@@ -2439,7 +2520,7 @@ async function onMessageReceived() {
     // v0.14.70 ⭐⭐ 关键优化：存进 chat 历史的 PHONE 块把 <pic prompt="long booru tags"/>
     // 降级为 <pic/> 占位 — AI 看历史知道"发过图"但看不到 booru tags（避免 NSFW tag 词
     // 污染下回合心智，导致 SFW 场景也输出 NSFW prompt）
-    if (msg.mes && msg.mes !== '📱' && /<PHONE>|<SMS\b|<GMSG\b|<MOMENTS\b|<XHS_POST\b|<FORUM_POST\b|<NPC_PROFILE\b/i.test(msg.mes)) {
+    if (msg.mes && msg.mes !== '📱' && /<PHONE>|<SMS\b|<GMSG\b|<MOMENTS\b|<XHS_POST\b|<FORUM_POST\b|<NPC_PROFILE\b|<MEET\b/i.test(msg.mes)) {
         if (!msg.extra) msg.extra = {};
         // 代号 Z：她们的字照手机上显示的换过机器人词再存（下一回合模型看到的自己说过的话跟手机上一样）；对话认发这一句时的那个
         msg.extra.smartPhoneOriginal = RobotScrub.scrubPhoneBlock(_stripPicPromptForHistory(msg.mes), { userName: ctx.name1 || '' });
@@ -2640,6 +2721,9 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
     const chatId = ctx.chatId || 'default';
     const time = nextSendTime(chatId, currentThread);
     noteSentThread(chatId, currentThread);   // 回话回来时认这个对话（代号 Z）
+    // v28-U8 当面相处：他说"我来了"、当面中途、"我走了"——发出去的是当面的指令（lib/meet-run.js）
+    const meetPlan = MeetRun.sendPlan(chatId, currentThread, text, { forward: !!forward, relay: !!relay, sticker: !!sticker });
+    if (meetPlan) return sendMeetTurn(meetPlan, { chatId, text, shown, time });
 
     // v0.14.0 群聊分支
     if (isGroupThread(currentThread)) {
@@ -2728,6 +2812,38 @@ async function handleSendSMS(text, { keepNote = false, shown = null, forward = n
         : relay ? `${shown || ''}〔转发了跟${relay.from || ''}的聊天记录〕` : text;
     journalSent(chatId, { kind: 'sms', target: currentThread, text: labelText });
     ta.value = wellFormed(`${Story.requestFloorLabel({ kind: 'sms', target: currentThread, text: labelText })} <Request: ${safeOoc}>`);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#send_but')?.click();
+}
+
+/**
+ * v28-U8 当面相处的这一句（他说"我来了"、当面说的做的、"我走了"）：存进对话、经酒馆发出去（指令是当面的，lib/meet-run.js）。
+ * 他刚说"我来了"那一句还是在手机上说的，不带见面编号；当面中途的带上（聊天页上排成他当面说的话）。
+ */
+function sendMeetTurn(plan, { chatId, text, shown = null, time }) {
+    const thread = currentThread;
+    const ctx = getContext();
+    const isGroup = isGroupThread(thread);
+    const meetId = plan.state === 'arrive' ? '' : (plan.meet?.id || '');
+    const msg = { from: thread, type: 'text', content: shown ?? text, time, me: true, ...(meetId ? { meet: meetId } : {}) };
+    let groupName = '';
+    if (isGroup) {
+        const group = State.findGroup(thread);
+        if (!group) { toastr.error('群聊不存在'); return; }
+        groupName = group.name;
+        State.appendGroupMessages(chatId, thread, [{ ...msg, from: ctx.name1 || '我' }]);
+        journalSent(chatId, { kind: 'group', group: group.name, text }, group);
+    } else {
+        State.activateChatThread(chatId, thread);
+        State.appendMessages(chatId, [msg]);
+        journalSent(chatId, { kind: 'sms', target: thread, text });
+    }
+    const input = phoneRoot?.querySelector('#phone-input');
+    if (input) input.value = '';
+    rerender();
+    const ta = document.querySelector('#send_textarea');
+    if (!ta) { toastr.error('找不到酒馆输入框'); return; }
+    ta.value = wellFormed(MeetRun.requestText(plan, { thread, time, text, groupName }));
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('#send_but')?.click();
 }
@@ -5917,7 +6033,8 @@ function openEditContactSourceBookModal(name) {
 /** 选的是"真人照片"时，每个人实际用哪个真人模型（名字 → 模型 id）。画图插件没装、是老版本就返回 null。 */
 async function realModelsOfContacts() {
     try {
-        const names = (State.load().contacts || []).map(c => c.name);
+        // v28-U8 '__self__' 是他自己（他的形象也按实际的真人模型分开存，state.js 的 switchRefModel）
+        const names = [...(State.load().contacts || []).map(c => c.name), '__self__'];
         return await window.smartImageGen?.modelsForContacts?.(names) || null;
     } catch { return null; }
 }
@@ -7186,6 +7303,10 @@ window.smartPhone = {
     getNetAnchors: () => netFriendsOf(getContext().chatId || 'default').map(Social.netFriendAnchor).filter(Boolean),
     // 画图插件画出打了黑条的图：没黑条那一份的地址记到这个聊天里（匿名论坛"去码"，lib/dark-unmask.js）
     noteCleanCopy: (barUrl, cleanUrl, opt) => Unmask.noteCleanCopy(getContext().chatId || 'default', barUrl, cleanUrl, opt),
+    // v28-U8 他自己的形象（这张卡、眼下这个画图模型下）：画图插件画到男主时用 { name, base, race, age, outfits, faceSalt, user:true }；没有返回 null
+    userLook: () => MeetRun.userLookForImageGen(),
+    // v28-U8 他眼下跟谁当面在一块儿（{ thread, people, place } 或 null）
+    meetNow: () => { const m = State.getChatState(getContext().chatId || 'default').meet; return m ? { thread: m.thread, people: [...(m.people || [])], place: m.place || '' } : null; },
 };
 
 // ─────────────────────────────────────────────────────────────────────────
