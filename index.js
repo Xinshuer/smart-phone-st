@@ -1472,7 +1472,8 @@ function journalForTurn(req, chatId, curGroup, userIdx = -1) {
         const uName = getContext().name1 || '';
         const errand = req?.kind === 'sms' ? Errand.turnNote(State.getChatState(chatId), who, { userName: uName, ago: (st) => Clock.ago(State.getChatState(chatId), st) }) : { text: '', refs: [] };
         const teller = req?.kind === 'sms' ? Errand.tellerNote(req.text, { teller: who, people: Errand.peopleOf(State, chatId), userName: uName }) : '';
-        return [Journal.recall(chatId, { mode: 'one', speakers: [JournalWho.speaker(chatId, who)], excludeVenues: ex, excludeRefs: [...excludeRefs, ...errand.refs], budget: req?.kind === 'post' ? 1200 : 2200 }), errand.text, teller].filter(Boolean).join('\n\n');
+        const back = req?.kind === 'sms' ? Errand.backNote(State.getChatState(chatId), who, { userName: uName }) : { text: '', refs: [] };   // 她托过话的那件事有了下文
+        return [Journal.recall(chatId, { mode: 'one', speakers: [JournalWho.speaker(chatId, who)], excludeVenues: ex, excludeRefs: [...excludeRefs, ...errand.refs, ...back.refs], budget: req?.kind === 'post' ? 1200 : 2200 }), errand.text, back.text, teller].filter(Boolean).join('\n\n');
     } catch (e) {
         console.warn('[smart-phone] 索引没取出来', e);
         return '';
@@ -4437,6 +4438,8 @@ NetPost.setup({
     planShots: ({ who, instruction, n, platform }) => planCommandShots({ who, instruction, n, platform }),
     imageNote: (chatId, images, max) => imageNote(chatId, images, max),
     subjectOf: (chatId, x) => Social.picAttr(/^<pic/i.test(String(x || '').trim()) ? x : (picTagOfUrl(chatId, x) || ''), 'SUBJECT'),
+    chatId: () => getContext().chatId || 'default',
+    modalHost: () => getModalContainer(),
     rerender: () => rerender(),
     toast: (kind, msg) => toastr[kind]?.(msg, '', { timeOut: 5000 }),
 });
@@ -4556,8 +4559,8 @@ function turnNotes(req, userName, chatId) {
     }
     // 暗格楼主：他发过谁、每回讲了什么；要照片的回合是那 12 张（lib/dark-op.js，代理 D）
     if (DarkOp.isDarkOp(c) && req?.kind === 'sms') parts.push(DarkOp.turnNote({ cs: State.getChatState(chatId), c, userName: userName || '他' }));
-    // 网友：叫他（她）去暗格发帖的那一回合怎么应；没认出来时 DARKPOST 那一句（lib/net-post.js，v28-U2）
-    if (NetPost.isNetPoster(c) && req?.kind === 'sms') { const np = NetPost.turnNote(chatId, c, userName || '他'); if (np) parts.push(np); }
+    // 网友、卡里的女人：叫他（她）去暗格发帖的那一回合怎么应；没认出来时 DARKPOST 那一句（lib/net-post.js，v28-U2）
+    if (NetPost.isPoster(c) && req?.kind === 'sms') { const np = NetPost.turnNote(chatId, c, userName || '他'); if (np) parts.push(np); }
     return parts.join('\n\n');
 }
 
@@ -6579,8 +6582,9 @@ function openCommandPostModal(targetName, preselected = []) {
         ? groupMembersHere(fromGroup, chatIdHere).filter(m => !(m.contact.net && m.contact.netData?.gender === '男')).map(m => m.nameSnapshot)
         : [targetName];
     if (!posters.length) { toastr.info('群里没有能发帖的人'); return; }
+    // v28-U2 男网友：替他把他女人的照片发到暗格（lib/net-post.js，用户定的）
     if (!fromGroup && State.findContact(targetName)?.net && State.findContact(targetName)?.netData?.gender === '男') {
-        toastr.info('他是男网友，让他发帖这里不做');
+        NetPost.openShareModal({ thread: targetName });
         return;
     }
     targetName = posters[0];
